@@ -1,0 +1,12 @@
+node_modules
+dist
+dist-ssr
+*.local
+.DS_Store
+android/app/build
+android/.gradle
+android/local.properties
+android/app/src/main/assets/public
+ios/App/Pods
+public/models/athlete_base.glb
+release/

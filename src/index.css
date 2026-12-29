@@ -1,0 +1,51 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background-color: #090d16;
+    color: #f1f5f9;
+    font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans KR', sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* Safe area padding helpers for mobile Capacitor shells */
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+
+/* Subtle muscle glow animation for 2D anatomy viewer */
+@keyframes musclePulse {
+  0%, 100% {
+    opacity: 0.72;
+    filter: drop-shadow(0 0 6px rgba(16, 185, 129, 0.75));
+  }
+  50% {
+    opacity: 1;
+    filter: drop-shadow(0 0 14px rgba(16, 185, 129, 0.98));
+  }
+}
+
+.muscle-glow {
+  animation: musclePulse 2.2s ease-in-out infinite;
+}
+
+@keyframes guidePulse {
+  0%, 100% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: 24;
+  }
+}
+
+.guide-line-animated {
+  animation: guidePulse 1.8s linear infinite;
+}

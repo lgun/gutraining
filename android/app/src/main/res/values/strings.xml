@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">GuTraining</string>
+    <string name="title_activity_main">GuTraining</string>
+    <string name="package_name">com.lgun.gutraining</string>
+    <string name="custom_url_scheme">com.lgun.gutraining</string>
+</resources>

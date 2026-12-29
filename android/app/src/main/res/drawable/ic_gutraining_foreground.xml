@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle outer emerald ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#10B981"
+        android:strokeWidth="2.5"
+        android:strokeAlpha="0.35"
+        android:pathData="M54,18 A36,36 0 1,1 53.99,18 Z" />
+    <!-- Kettlebell handle -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#34D399"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round"
+        android:pathData="M40,46 C40,30 68,30 68,46" />
+    <!-- Kettlebell body -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M34,50 C34,44 74,44 74,50 C78,58 76,73 66,78 L42,78 C32,73 30,58 34,50 Z" />
+    <!-- Minimal G pulse notch inside bell -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#020617"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M43,62 L49,62 L52,55 L56,68 L59,62 L65,62" />
+</vector>

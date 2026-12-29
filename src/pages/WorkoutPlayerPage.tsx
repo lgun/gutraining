@@ -1,0 +1,772 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  Music,
+  Pause,
+  Play,
+  SkipBack,
+  SkipForward,
+  Square,
+  Vibrate,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { EXERCISE_MAP } from '../data/exercises';
+import { useWorkoutStore } from '../store/useWorkoutStore';
+import { RPE_LABELS, type CompletedExerciseLog, type RpeRating } from '../types/workout';
+import {
+  playCountdownTick,
+  playMetronomeBeat,
+  playRestStart,
+  playSideSwitchCue,
+  playWorkoutComplete,
+  playWorkStart,
+  speakKorean,
+  stopSpeech,
+  unlockAudio,
+} from '../utils/audio';
+import {
+  setScreenKeepAwake,
+  triggerHapticImpact,
+  triggerHapticSuccess,
+} from '../utils/native';
+import {
+  flattenRoutineToSteps,
+  generateSmartRoutine,
+  getPresetRoutines,
+} from '../utils/recommender';
+import { CircularTimer } from '../components/player/CircularTimer';
+import { HybridPostureViewer } from '../components/posture/HybridPostureViewer';
+import { PostureThumbnail } from '../components/posture/PostureThumbnail';
+
+type PlayerPhase = 'ready' | 'work' | 'rest' | 'completed';
+
+const READY_SECONDS = 5;
+
+export function WorkoutPlayerPage() {
+  const {
+    activeRoutine,
+    logs,
+    settings,
+    selectedDuration,
+    selectedCondition,
+    startRoutine,
+    clearActiveRoutine,
+    addWorkoutLog,
+    updateSettings,
+    setActiveTab,
+  } = useWorkoutStore();
+
+  const steps = useMemo(
+    () => (activeRoutine ? flattenRoutineToSteps(activeRoutine) : []),
+    [activeRoutine],
+  );
+
+  const [stepIdx, setStepIdx] = useState(0);
+  const [phase, setPhase] = useState<PlayerPhase>('ready');
+  const [secondsLeft, setSecondsLeft] = useState(READY_SECONDS);
+  const [restTotalSec, setRestTotalSec] = useState(0);
+  const [isRunning, setIsRunning] = useState(false);
+  const [selectedRpe, setSelectedRpe] = useState<RpeRating>('moderate');
+  const [elapsedTotalSec, setElapsedTotalSec] = useState(0);
+  const [showSideSwitchPill, setShowSideSwitchPill] = useState(false);
+  const [showStopConfirm, setShowStopConfirm] = useState(false);
+
+  const beatCountRef = useRef(0);
+  const sideSwitchFiredStepRef = useRef(-1);
+  const sideSwitchTimerRef = useRef<number | null>(null);
+  const wasRunningBeforeStopRef = useRef(false);
+
+  useEffect(() => {
+    if (!activeRoutine || steps.length === 0) {
+      setIsRunning(false);
+      return;
+    }
+    unlockAudio();
+    sideSwitchFiredStepRef.current = -1;
+    setStepIdx(0);
+    setPhase('ready');
+    setSecondsLeft(READY_SECONDS);
+    setRestTotalSec(0);
+    setElapsedTotalSec(0);
+    setShowSideSwitchPill(false);
+    setShowStopConfirm(false);
+    setIsRunning(true);
+
+    const firstEx = EXERCISE_MAP[steps[0].exerciseId];
+    if (firstEx) {
+      speakKorean(`${firstEx.name}, 준비하세요.`, settings.ttsEnabled);
+    }
+
+    return () => {
+      if (sideSwitchTimerRef.current !== null) {
+        window.clearTimeout(sideSwitchTimerRef.current);
+        sideSwitchTimerRef.current = null;
+      }
+      stopSpeech();
+      setScreenKeepAwake(false);
+    };
+  }, [activeRoutine?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const shouldKeepAwake = Boolean(
+      activeRoutine && isRunning && phase !== 'completed' && settings.keepAwakeEnabled,
+    );
+    setScreenKeepAwake(shouldKeepAwake);
+    return () => {
+      setScreenKeepAwake(false);
+    };
+  }, [activeRoutine, isRunning, phase, settings.keepAwakeEnabled]);
+
+  const currentStep = steps[stepIdx];
+  const nextStep = steps[stepIdx + 1];
+  const currentExercise = currentStep ? EXERCISE_MAP[currentStep.exerciseId] : undefined;
+  const nextExercise = nextStep ? EXERCISE_MAP[nextStep.exerciseId] : undefined;
+
+  useEffect(() => {
+    if (!activeRoutine || !isRunning || phase === 'completed' || !currentStep) return;
+
+    const timer = window.setInterval(() => {
+      setElapsedTotalSec((e) => e + 1);
+      setSecondsLeft((prev) => {
+        if (prev > 1) {
+          const nextVal = prev - 1;
+          if (nextVal <= 3) {
+            playCountdownTick(settings.sfxEnabled);
+            triggerHapticImpact(settings.hapticsEnabled, 'light');
+          }
+          return nextVal;
+        }
+        return 0;
+      });
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [activeRoutine, isRunning, phase, currentStep, settings.sfxEnabled, settings.hapticsEnabled]);
+
+  useEffect(() => {
+    if (!activeRoutine || !isRunning || phase === 'completed' || secondsLeft > 0 || !currentStep) {
+      return;
+    }
+
+    if (phase === 'ready') {
+      setPhase('work');
+      setSecondsLeft(currentStep.workSec);
+      playWorkStart(settings.sfxEnabled);
+      triggerHapticImpact(settings.hapticsEnabled, 'heavy');
+      if (currentExercise) {
+        speakKorean(`시작! ${currentExercise.postureGuide.ttsCue}`, settings.ttsEnabled);
+      }
+      return;
+    }
+
+    if (phase === 'work') {
+      if (stepIdx >= steps.length - 1) {
+        setPhase('completed');
+        setIsRunning(false);
+        playWorkoutComplete(settings.sfxEnabled);
+        triggerHapticSuccess(settings.hapticsEnabled);
+        speakKorean('운동 완료! 수고하셨습니다.', settings.ttsEnabled);
+        return;
+      }
+
+      if (currentStep.restSec > 0) {
+        setPhase('rest');
+        setSecondsLeft(currentStep.restSec);
+        setRestTotalSec(currentStep.restSec);
+        playRestStart(settings.sfxEnabled);
+        triggerHapticImpact(settings.hapticsEnabled, 'medium');
+        const nextName = nextExercise ? nextExercise.name : '다음 동작';
+        speakKorean(`휴식. 다음은 ${nextName}`, settings.ttsEnabled);
+      } else {
+        const nextIdx = stepIdx + 1;
+        sideSwitchFiredStepRef.current = -1;
+        setStepIdx(nextIdx);
+        setPhase('work');
+        setSecondsLeft(steps[nextIdx].workSec);
+        playWorkStart(settings.sfxEnabled);
+        triggerHapticImpact(settings.hapticsEnabled, 'heavy');
+      }
+      return;
+    }
+
+    if (phase === 'rest') {
+      const nextIdx = stepIdx + 1;
+      if (nextIdx >= steps.length) {
+        setPhase('completed');
+        setIsRunning(false);
+        return;
+      }
+      sideSwitchFiredStepRef.current = -1;
+      setStepIdx(nextIdx);
+      setPhase('work');
+      setSecondsLeft(steps[nextIdx].workSec);
+      playWorkStart(settings.sfxEnabled);
+      triggerHapticImpact(settings.hapticsEnabled, 'heavy');
+      const ex = EXERCISE_MAP[steps[nextIdx].exerciseId];
+      if (ex) {
+        speakKorean(`시작! ${ex.postureGuide.ttsCue}`, settings.ttsEnabled);
+      }
+    }
+  }, [
+    secondsLeft,
+    phase,
+    isRunning,
+    stepIdx,
+    steps,
+    activeRoutine,
+    currentStep,
+    currentExercise,
+    nextExercise,
+    settings.sfxEnabled,
+    settings.hapticsEnabled,
+    settings.ttsEnabled,
+  ]);
+
+  useEffect(() => {
+    if (
+      !activeRoutine ||
+      !isRunning ||
+      phase !== 'work' ||
+      !currentStep ||
+      !currentExercise?.isUnilateral
+    ) {
+      return;
+    }
+    const halfway = Math.floor(currentStep.workSec / 2);
+    if (halfway > 0 && secondsLeft === halfway && sideSwitchFiredStepRef.current !== stepIdx) {
+      sideSwitchFiredStepRef.current = stepIdx;
+      playSideSwitchCue(settings.sfxEnabled);
+      triggerHapticImpact(settings.hapticsEnabled, 'heavy');
+      speakKorean('절반입니다! 반대쪽 교대하세요', settings.ttsEnabled);
+      setShowSideSwitchPill(true);
+      if (sideSwitchTimerRef.current !== null) {
+        window.clearTimeout(sideSwitchTimerRef.current);
+      }
+      sideSwitchTimerRef.current = window.setTimeout(() => {
+        setShowSideSwitchPill(false);
+        sideSwitchTimerRef.current = null;
+      }, 3000);
+    }
+  }, [
+    activeRoutine,
+    isRunning,
+    phase,
+    secondsLeft,
+    stepIdx,
+    currentStep,
+    currentExercise?.isUnilateral,
+    settings.sfxEnabled,
+    settings.hapticsEnabled,
+    settings.ttsEnabled,
+  ]);
+
+  useEffect(() => {
+    if (phase !== 'work') {
+      setShowSideSwitchPill(false);
+    }
+  }, [phase, stepIdx]);
+
+  useEffect(() => {
+    if (
+      !activeRoutine ||
+      !isRunning ||
+      phase !== 'work' ||
+      !settings.metronomeEnabled ||
+      !currentExercise?.tempoBpm
+    ) {
+      return;
+    }
+    const intervalMs = Math.round(60000 / currentExercise.tempoBpm);
+    beatCountRef.current = 0;
+    const id = window.setInterval(() => {
+      beatCountRef.current += 1;
+      playMetronomeBeat(true, beatCountRef.current % 4 === 1);
+    }, intervalMs);
+
+    return () => window.clearInterval(id);
+  }, [activeRoutine, isRunning, phase, settings.metronomeEnabled, currentExercise?.tempoBpm]);
+
+  const handleSkipNext = () => {
+    if (!activeRoutine || steps.length === 0) return;
+    unlockAudio();
+    if (stepIdx >= steps.length - 1) {
+      setPhase('completed');
+      setIsRunning(false);
+      playWorkoutComplete(settings.sfxEnabled);
+      return;
+    }
+    const nextIdx = stepIdx + 1;
+    sideSwitchFiredStepRef.current = -1;
+    setShowSideSwitchPill(false);
+    setStepIdx(nextIdx);
+    setPhase('work');
+    setSecondsLeft(steps[nextIdx].workSec);
+  };
+
+  const handleSkipPrev = () => {
+    if (!activeRoutine || steps.length === 0) return;
+    const prevIdx = Math.max(0, stepIdx - 1);
+    sideSwitchFiredStepRef.current = -1;
+    setShowSideSwitchPill(false);
+    setStepIdx(prevIdx);
+    setPhase('work');
+    setSecondsLeft(steps[prevIdx].workSec);
+  };
+
+  const handleAddRest15 = () => {
+    setSecondsLeft((prev) => prev + 15);
+    setRestTotalSec((prev) => Math.max(prev, currentStep?.restSec ?? 0) + 15);
+  };
+
+  const handleSkipRest = () => {
+    if (!activeRoutine || steps.length === 0) return;
+    unlockAudio();
+    const nextIdx = stepIdx + 1;
+    if (nextIdx >= steps.length) {
+      setPhase('completed');
+      setIsRunning(false);
+      playWorkoutComplete(settings.sfxEnabled);
+      triggerHapticSuccess(settings.hapticsEnabled);
+      return;
+    }
+    sideSwitchFiredStepRef.current = -1;
+    setShowSideSwitchPill(false);
+    setStepIdx(nextIdx);
+    setPhase('work');
+    setSecondsLeft(steps[nextIdx].workSec);
+    setIsRunning(true);
+    playWorkStart(settings.sfxEnabled);
+    triggerHapticImpact(settings.hapticsEnabled, 'heavy');
+    const ex = EXERCISE_MAP[steps[nextIdx].exerciseId];
+    if (ex) {
+      speakKorean(`시작! ${ex.postureGuide.ttsCue}`, settings.ttsEnabled);
+    }
+  };
+
+  const handleOpenStopConfirm = () => {
+    wasRunningBeforeStopRef.current = isRunning;
+    setIsRunning(false);
+    setShowStopConfirm(true);
+  };
+
+  const handleResumeFromStop = () => {
+    setShowStopConfirm(false);
+    setIsRunning(wasRunningBeforeStopRef.current);
+  };
+
+  const handleFinishNow = () => {
+    stopSpeech();
+    setShowStopConfirm(false);
+    setPhase('completed');
+    setIsRunning(false);
+  };
+
+  const handleDiscardWorkout = () => {
+    stopSpeech();
+    setShowStopConfirm(false);
+    setIsRunning(false);
+    clearActiveRoutine();
+    setActiveTab('home');
+  };
+
+  const handleSaveLog = () => {
+    if (!activeRoutine) return;
+
+    const performedSteps = steps.slice(0, Math.min(steps.length, stepIdx + 1));
+    const map = new Map<string, CompletedExerciseLog>();
+    for (const st of performedSteps) {
+      const existing = map.get(st.exerciseId);
+      if (existing) {
+        existing.setsCompleted += 1;
+      } else {
+        map.set(st.exerciseId, {
+          exerciseId: st.exerciseId,
+          setsCompleted: 1,
+          repsPerSet: st.reps,
+          workSec: st.workSec,
+        });
+      }
+    }
+
+    addWorkoutLog({
+      id: `log_${Date.now()}`,
+      dateIso: new Date().toISOString(),
+      routineId: activeRoutine.id,
+      routineTitle: activeRoutine.title,
+      durationSec: Math.max(60, elapsedTotalSec),
+      rpe: selectedRpe,
+      completedExercises: Array.from(map.values()),
+      targetMuscles: activeRoutine.targetMuscles,
+    });
+
+    clearActiveRoutine();
+    setActiveTab('home');
+  };
+
+  // 대기 상태: 그림 카드 원터치 시작
+  if (!activeRoutine || !currentStep || !currentExercise) {
+    const quickSmart = generateSmartRoutine({
+      durationMinutes: selectedDuration,
+      condition: selectedCondition,
+      logs,
+      hasKettlebell: settings.hasKettlebell,
+      kettlebellWeightKg: settings.kettlebellWeightKg,
+    });
+    const presets = getPresetRoutines(
+      logs,
+      settings.hasKettlebell,
+      settings.kettlebellWeightKg,
+    );
+    const heroEx = EXERCISE_MAP[quickSmart.items[0]?.exerciseId ?? 'bw_squat'];
+
+    return (
+      <div className="space-y-4 pb-24">
+        <header className="pt-1">
+          <h1 className="text-xl font-black text-white">운동</h1>
+        </header>
+
+        <div className="rounded-3xl border border-emerald-500/30 bg-slate-900/90 p-4 space-y-3">
+          {heroEx && <PostureThumbnail exercise={heroEx} className="w-full h-40" />}
+          <div className="flex items-center justify-between">
+            <div className="text-base font-black text-white">{quickSmart.title}</div>
+            <span className="rounded-lg bg-emerald-500/15 px-2.5 py-1 text-xs font-bold text-emerald-300">
+              {quickSmart.rounds}R · {quickSmart.estimatedMinutes}분
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => startRoutine(quickSmart)}
+            className="w-full flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 py-3.5 text-sm font-black text-slate-950 transition"
+          >
+            <Play className="w-4 h-4 fill-slate-950" />
+            시작하기
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          {presets.map((p) => {
+            const thumbEx = EXERCISE_MAP[p.items[0]?.exerciseId ?? 'bw_plank'];
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => startRoutine(p)}
+                className="rounded-3xl border border-slate-800 bg-slate-900/90 hover:border-emerald-500/40 p-3 text-left transition"
+              >
+                {thumbEx && <PostureThumbnail exercise={thumbEx} className="w-full h-24 mb-1.5" />}
+                <div className="text-xs font-extrabold text-white truncate">{p.title}</div>
+                <div className="text-[11px] font-semibold text-emerald-400 mt-0.5">{p.subtitle}</div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  // 운동 완료 + 1-Tap RPE 선택
+  if (phase === 'completed') {
+    const mins = Math.max(1, Math.round(elapsedTotalSec / 60));
+    return (
+      <div className="space-y-5 pb-24 pt-6">
+        <div className="rounded-3xl border border-emerald-500/40 bg-gradient-to-b from-emerald-950/40 to-slate-900 p-6 text-center space-y-3">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400">
+            <CheckCircle2 className="w-9 h-9" />
+          </div>
+          <h1 className="text-2xl font-black text-white">완료!</h1>
+          <div className="flex items-center justify-center gap-3 text-sm font-bold">
+            <span className="rounded-xl bg-slate-950 px-3 py-1.5 text-emerald-300">{mins}분</span>
+            <span className="rounded-xl bg-slate-950 px-3 py-1.5 text-slate-200">
+              {Math.min(steps.length, stepIdx + 1)}세트
+            </span>
+          </div>
+        </div>
+
+        <section className="rounded-3xl border border-slate-800 bg-slate-900/90 p-4 space-y-3">
+          <div className="text-center text-xs font-bold text-slate-300">오늘 강도는 어땠나요?</div>
+          <div className="grid grid-cols-3 gap-2">
+            {(['easy', 'moderate', 'hard'] as RpeRating[]).map((rpe) => {
+              const active = selectedRpe === rpe;
+              return (
+                <button
+                  key={rpe}
+                  type="button"
+                  onClick={() => setSelectedRpe(rpe)}
+                  className={`rounded-2xl py-3.5 px-2 border text-center transition ${
+                    active
+                      ? 'bg-emerald-500/20 border-emerald-400 text-white'
+                      : 'bg-slate-950 border-slate-800 text-slate-400'
+                  }`}
+                >
+                  <div className="text-sm font-black">{RPE_LABELS[rpe].label}</div>
+                  <div className="text-[10px] mt-1 text-emerald-300/80">{RPE_LABELS[rpe].desc}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleSaveLog}
+            className="w-full rounded-2xl bg-emerald-500 hover:bg-emerald-400 py-3.5 text-sm font-black text-slate-950 transition"
+          >
+            기록 저장
+          </button>
+        </section>
+      </div>
+    );
+  }
+
+  const totalPhaseSeconds =
+    phase === 'ready'
+      ? READY_SECONDS
+      : phase === 'work'
+        ? currentStep.workSec
+        : Math.max(1, restTotalSec || currentStep.restSec);
+
+  const activeVisualExercise = phase === 'rest' && nextExercise ? nextExercise : currentExercise;
+  const keywords = activeVisualExercise.postureGuide.oneLineSummary
+    .split('·')
+    .map((s) => s.trim());
+
+  return (
+    <div className="space-y-2.5 pb-20">
+      {/* Segmented Story-Style Progress Bar */}
+      <div className="pt-1 space-y-2">
+        <div className="flex gap-1">
+          {steps.map((s, idx) => (
+            <div
+              key={s.stepIndex}
+              className={`h-1.5 flex-1 rounded-full transition-colors ${
+                idx < stepIdx
+                  ? 'bg-emerald-400'
+                  : idx === stepIdx
+                    ? phase === 'rest'
+                      ? 'bg-sky-400'
+                      : 'bg-emerald-500'
+                    : 'bg-slate-800'
+              }`}
+            />
+          ))}
+        </div>
+
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="rounded-lg bg-slate-900 border border-slate-800 px-2 py-1 text-[11px] font-black text-emerald-300">
+              R{currentStep.round}/{currentStep.totalRounds}
+            </span>
+            <span className="text-xs font-bold text-slate-400">
+              {stepIdx + 1} / {steps.length}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => updateSettings({ ttsEnabled: !settings.ttsEnabled })}
+              aria-label="음성"
+              className={`rounded-lg p-1.5 border ${
+                settings.ttsEnabled
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                  : 'bg-slate-900 border-slate-800 text-slate-500'
+              }`}
+            >
+              {settings.ttsEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => updateSettings({ metronomeEnabled: !settings.metronomeEnabled })}
+              aria-label="메트로놈"
+              className={`rounded-lg p-1.5 border ${
+                settings.metronomeEnabled
+                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                  : 'bg-slate-900 border-slate-800 text-slate-500'
+              }`}
+            >
+              <Music className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => updateSettings({ hapticsEnabled: !settings.hapticsEnabled })}
+              aria-label="진동"
+              className={`rounded-lg p-1.5 border ${
+                settings.hapticsEnabled
+                  ? 'bg-sky-500/15 border-sky-500/40 text-sky-300'
+                  : 'bg-slate-900 border-slate-800 text-slate-500'
+              }`}
+            >
+              <Vibrate className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenStopConfirm}
+              aria-label="종료"
+              className="rounded-lg p-1.5 border border-rose-500/30 bg-rose-500/10 text-rose-300"
+            >
+              <Square className="w-4 h-4 fill-rose-300" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Live Visual Animation Hero */}
+      <HybridPostureViewer exercise={activeVisualExercise} compact />
+
+      {/* Title + Circular Timer + Controls */}
+      <section className="rounded-3xl border border-slate-800 bg-slate-900/90 p-3.5 flex flex-col items-center space-y-2.5">
+        <div className="text-center">
+          <div className="flex items-center justify-center gap-1.5">
+            <h2 className="text-lg font-black text-white">
+              {phase === 'rest' ? '휴식' : currentExercise.name}
+            </h2>
+            {phase !== 'rest' && currentStep.reps && (
+              <span className="rounded-lg bg-emerald-500/15 px-2 py-0.5 text-xs font-extrabold text-emerald-300">
+                {currentStep.reps}회
+              </span>
+            )}
+          </div>
+          {showSideSwitchPill ? (
+            <div className="mt-1.5 flex justify-center">
+              <span className="inline-flex items-center rounded-full bg-emerald-500 px-3 py-0.5 text-xs font-black text-slate-950 shadow-md shadow-emerald-500/30 animate-pulse">
+                ↔ 반대쪽 교대
+              </span>
+            </div>
+          ) : (
+            <div className="mt-1 flex flex-wrap justify-center gap-1">
+              {keywords.map((kw, i) => (
+                <span
+                  key={i}
+                  className="rounded-lg bg-slate-950 px-2 py-0.5 text-[10px] font-semibold text-slate-300"
+                >
+                  {kw}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <CircularTimer
+          compact
+          secondsLeft={secondsLeft}
+          totalSeconds={totalPhaseSeconds}
+          phase={phase}
+          label={phase === 'ready' ? '준비' : phase === 'work' ? 'GO' : 'REST'}
+          sublabel={
+            phase === 'work' && currentExercise.tempoBpm && settings.metronomeEnabled
+              ? `${currentExercise.tempoBpm} BPM`
+              : undefined
+          }
+        />
+
+        {phase === 'rest' && (
+          <div className="flex items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={handleAddRest15}
+              className="rounded-full border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 px-3.5 py-1.5 text-xs font-extrabold text-sky-300 transition active:scale-95"
+            >
+              +15초
+            </button>
+            <button
+              type="button"
+              onClick={handleSkipRest}
+              className="rounded-full bg-emerald-500 hover:bg-emerald-400 px-4 py-1.5 text-xs font-black text-slate-950 transition active:scale-95"
+            >
+              건너뛰기
+            </button>
+          </div>
+        )}
+
+        {/* Transport Controls */}
+        <div className="flex items-center justify-center gap-4 pt-0.5">
+          <button
+            type="button"
+            onClick={handleSkipPrev}
+            className="flex h-11 w-11 items-center justify-center rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 transition"
+            aria-label="이전"
+          >
+            <SkipBack className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              unlockAudio();
+              setIsRunning((r) => !r);
+            }}
+            className="flex h-14 w-14 items-center justify-center rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-lg shadow-emerald-500/25 active:scale-95 transition"
+            aria-label={isRunning ? '일시정지' : '재생'}
+          >
+            {isRunning ? (
+              <Pause className="w-6 h-6 fill-slate-950" />
+            ) : (
+              <Play className="w-6 h-6 fill-slate-950 ml-0.5" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSkipNext}
+            className="flex h-11 w-11 items-center justify-center rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 transition"
+            aria-label="다음"
+          >
+            <SkipForward className="w-5 h-5" />
+          </button>
+        </div>
+      </section>
+
+      {/* Next Up Visual Pill */}
+      {nextExercise && (
+        <div className="flex items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900/80 px-3 py-2">
+          <PostureThumbnail exercise={nextExercise} className="w-20 h-14 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <div className="text-[10px] font-bold uppercase text-slate-500">NEXT</div>
+            <div className="text-xs font-extrabold text-slate-100 truncate">{nextExercise.name}</div>
+          </div>
+          <span className="text-xs font-mono font-bold text-slate-400">
+            {nextStep.reps ? `${nextStep.reps}회` : `${nextStep.workSec}s`}
+          </span>
+        </div>
+      )}
+
+      {/* Accidental Stop Confirmation Overlay */}
+      {showStopConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4"
+          onClick={handleResumeFromStop}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl border border-slate-800 bg-slate-900 p-4 space-y-3 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="text-center text-sm font-black text-white">운동을 종료할까요?</div>
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={handleResumeFromStop}
+                className="rounded-2xl bg-emerald-500 hover:bg-emerald-400 py-3 text-xs font-black text-slate-950 transition"
+              >
+                계속하기
+              </button>
+              <button
+                type="button"
+                onClick={handleFinishNow}
+                className="rounded-2xl border border-slate-700 bg-slate-800 hover:bg-slate-700 py-3 text-xs font-extrabold text-white transition"
+              >
+                지금 완료
+              </button>
+              <button
+                type="button"
+                onClick={handleDiscardWorkout}
+                className="rounded-2xl border border-rose-500/40 bg-rose-500/15 hover:bg-rose-500/25 py-3 text-xs font-extrabold text-rose-300 transition"
+              >
+                취소
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
