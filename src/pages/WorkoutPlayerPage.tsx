@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Ban,
   CheckCircle2,
   Music,
   Pause,
@@ -80,6 +81,7 @@ export function WorkoutPlayerPage() {
     clearActiveRoutine,
     addWorkoutLog,
     updateSettings,
+    toggleExcludedExercise,
     setActiveTab,
   } = useWorkoutStore();
 
@@ -102,6 +104,7 @@ export function WorkoutPlayerPage() {
   const [elapsedTotalSec, setElapsedTotalSec] = useState(0);
   const [showSideSwitchPill, setShowSideSwitchPill] = useState(false);
   const [showStopConfirm, setShowStopConfirm] = useState(false);
+  const [playerToast, setPlayerToast] = useState<string | null>(null);
 
   const beatCountRef = useRef(0);
   const sideSwitchFiredStepRef = useRef(-1);
@@ -376,6 +379,32 @@ export function WorkoutPlayerPage() {
     setSecondsLeft(steps[nextIdx].workSec);
   };
 
+  const handleExcludeCurrentExercise = () => {
+    if (!currentExercise) return;
+    const targetId = currentExercise.id;
+    const targetName = currentExercise.name;
+    if (!settings.excludedExerciseIds.includes(targetId)) {
+      toggleExcludedExercise(targetId);
+    }
+    const msg = `${targetName} 추천 제외 · 다음 동작으로 이동`;
+    setPlayerToast(msg);
+    window.setTimeout(() => setPlayerToast((cur) => (cur === msg ? null : cur)), 2400);
+
+    // 현재 루틴의 남은 동일 동작도 건너뛰어 다음 종목으로 매끄럽게 이동
+    const nextDifferentIdx = steps.findIndex((s, i) => i > stepIdx && s.exerciseId !== targetId);
+    if (nextDifferentIdx === -1) {
+      setPhase('completed');
+      setIsRunning(false);
+      playWorkoutComplete(settings.sfxEnabled);
+      return;
+    }
+    sideSwitchFiredStepRef.current = -1;
+    setShowSideSwitchPill(false);
+    setStepIdx(nextDifferentIdx);
+    setPhase('work');
+    setSecondsLeft(steps[nextDifferentIdx].workSec);
+  };
+
   const handleSkipPrev = () => {
     if (!activeRoutine || steps.length === 0) return;
     const prevIdx = Math.max(0, stepIdx - 1);
@@ -473,11 +502,13 @@ export function WorkoutPlayerPage() {
       logs,
       hasKettlebell: settings.hasKettlebell,
       kettlebellWeightKg: settings.kettlebellWeightKg,
+      excludedExerciseIds: settings.excludedExerciseIds,
     });
     const presets = getPresetRoutines(
       logs,
       settings.hasKettlebell,
       settings.kettlebellWeightKg,
+      settings.excludedExerciseIds,
     );
     const heroEx = EXERCISE_MAP[quickSmart.items[0]?.exerciseId ?? 'bw_squat'];
     const ps = quickSmart.phaseSummary;
@@ -721,6 +752,18 @@ export function WorkoutPlayerPage() {
                 {currentStep.reps}회
               </span>
             )}
+            {phase !== 'rest' && (
+              <button
+                type="button"
+                onClick={handleExcludeCurrentExercise}
+                aria-label="이 동작 추천 제외"
+                title="이 동작 추천 제외 후 건너뛰기"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-800/80 hover:border-rose-500/40 hover:text-rose-300 px-2 py-0.5 text-[10px] font-bold text-slate-400 transition"
+              >
+                <Ban className="w-3 h-3" />
+                제외
+              </button>
+            )}
           </div>
           {showSideSwitchPill ? (
             <div className="mt-1.5 flex justify-center">
@@ -871,6 +914,14 @@ export function WorkoutPlayerPage() {
                 취소
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {playerToast && (
+        <div className="pointer-events-none fixed bottom-8 inset-x-0 z-50 flex justify-center px-4">
+          <div className="rounded-full border border-slate-700 bg-slate-900/95 px-4 py-2 text-xs font-bold text-emerald-300 shadow-xl backdrop-blur-md">
+            {playerToast}
           </div>
         </div>
       )}

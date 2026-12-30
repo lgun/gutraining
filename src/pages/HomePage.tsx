@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  Ban,
   BatteryCharging,
   BatteryFull,
   BatteryLow,
@@ -55,6 +56,7 @@ export function HomePage() {
     setSelectedCondition,
     startRoutine,
     openExerciseInLab,
+    toggleExcludedExercise,
     addWeightEntry,
     deleteWeightEntry,
   } = useWorkoutStore();
@@ -67,8 +69,14 @@ export function HomePage() {
   } | null>(null);
   const [variantIndex, setVariantIndex] = useState(0);
   const [stageFilter, setStageFilter] = useState<'all' | RoutinePhase>('all');
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   useBackHandler(Boolean(previewItem), () => setPreviewItem(null));
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    window.setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 2400);
+  };
 
   const fatigue = useMemo(() => calculateMuscleFatigue(logs), [logs]);
 
@@ -80,6 +88,7 @@ export function HomePage() {
         logs,
         hasKettlebell: settings.hasKettlebell,
         kettlebellWeightKg: settings.kettlebellWeightKg,
+        excludedExerciseIds: settings.excludedExerciseIds,
         variantIndex,
       }),
     [
@@ -88,13 +97,25 @@ export function HomePage() {
       logs,
       settings.hasKettlebell,
       settings.kettlebellWeightKg,
+      settings.excludedExerciseIds,
       variantIndex,
     ],
   );
 
   const presetRoutines = useMemo(
-    () => getPresetRoutines(logs, settings.hasKettlebell, settings.kettlebellWeightKg),
-    [logs, settings.hasKettlebell, settings.kettlebellWeightKg],
+    () =>
+      getPresetRoutines(
+        logs,
+        settings.hasKettlebell,
+        settings.kettlebellWeightKg,
+        settings.excludedExerciseIds,
+      ),
+    [
+      logs,
+      settings.hasKettlebell,
+      settings.kettlebellWeightKg,
+      settings.excludedExerciseIds,
+    ],
   );
 
   // 3단계(웜업 → 본 운동 → 스트레칭) 전체 미리보기 목록
@@ -322,6 +343,10 @@ export function HomePage() {
                       <span className="font-bold text-amber-300">
                         {settings.kettlebellWeightKg}kg
                       </span>
+                    ) : ex.requiresProp ? (
+                      <span className="font-bold text-slate-400">
+                        {ex.requiresProp === 'wall' ? '벽' : '의자'}
+                      </span>
                     ) : null}
                   </div>
                   <PostureThumbnail exercise={ex} className="w-full h-24 my-1" />
@@ -418,7 +443,20 @@ export function HomePage() {
                 ))}
             </div>
 
-            <div className="grid grid-cols-2 gap-2 pt-0.5">
+            <div className="grid grid-cols-3 gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = previewItem.exercise;
+                  toggleExcludedExercise(target.id);
+                  setPreviewItem(null);
+                  showToast(`${target.name} 추천 제외 · 코스를 교체했어요`);
+                }}
+                className="flex items-center justify-center gap-1 rounded-2xl border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 py-3 text-xs font-extrabold text-rose-300 transition"
+              >
+                <Ban className="w-3.5 h-3.5" />
+                추천 제외
+              </button>
               <button
                 type="button"
                 onClick={() => setPreviewItem(null)}
@@ -436,9 +474,17 @@ export function HomePage() {
                 className="flex items-center justify-center gap-1.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 py-3 text-xs font-black text-slate-950 transition"
               >
                 <BookOpen className="w-3.5 h-3.5" />
-                가이드 보기
+                가이드
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {toastMsg && (
+        <div className="pointer-events-none fixed bottom-24 inset-x-0 z-50 flex justify-center px-4">
+          <div className="rounded-full border border-slate-700 bg-slate-900/95 px-4 py-2 text-xs font-bold text-emerald-300 shadow-xl backdrop-blur-md">
+            {toastMsg}
           </div>
         </div>
       )}

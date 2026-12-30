@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Play, Volume2, Wind } from 'lucide-react';
+import { AlertTriangle, Ban, Play, Volume2, Wind } from 'lucide-react';
 import { EXERCISES } from '../data/exercises';
 import { useWorkoutStore } from '../store/useWorkoutStore';
 import {
@@ -22,6 +22,7 @@ export function PostureLabPage() {
     startRoutine,
     selectedLabExerciseId,
     setSelectedLabExerciseId,
+    toggleExcludedExercise,
     settings,
   } = useWorkoutStore();
 
@@ -168,6 +169,7 @@ export function PostureLabPage() {
       <div className="flex gap-2 overflow-x-auto pb-1">
         {filtered.map((ex) => {
           const active = ex.id === selectedExercise.id;
+          const isExcluded = settings.excludedExerciseIds.includes(ex.id);
           return (
             <button
               key={ex.id}
@@ -179,7 +181,9 @@ export function PostureLabPage() {
               className={`shrink-0 w-32 rounded-2xl p-2 text-left border transition ${
                 active
                   ? 'bg-emerald-500/15 border-emerald-400'
-                  : 'bg-slate-900/90 border-slate-800 hover:border-slate-700'
+                  : isExcluded
+                    ? 'bg-slate-900/50 border-rose-500/30 opacity-65'
+                    : 'bg-slate-900/90 border-slate-800 hover:border-slate-700'
               }`}
             >
               <PostureThumbnail exercise={ex} className="w-full h-20" />
@@ -188,11 +192,17 @@ export function PostureLabPage() {
                 <span className="text-slate-400">
                   {MUSCLE_LABELS[ex.primaryMuscles[0]]}
                 </span>
-                {ex.equipment === 'kettlebell_16kg' && (
+                {isExcluded ? (
+                  <span className="font-bold text-rose-400">제외됨</span>
+                ) : ex.equipment === 'kettlebell_16kg' ? (
                   <span className="font-bold text-amber-300">
                     {settings.kettlebellWeightKg}kg
                   </span>
-                )}
+                ) : ex.requiresProp ? (
+                  <span className="font-bold text-slate-400">
+                    {ex.requiresProp === 'wall' ? '벽' : '의자'}
+                  </span>
+                ) : null}
               </div>
             </button>
           );
@@ -203,7 +213,14 @@ export function PostureLabPage() {
       <article className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <h2 className="text-lg font-black text-white truncate">{selectedExercise.name}</h2>
+            <div className="flex items-center gap-1.5">
+              <h2 className="text-lg font-black text-white truncate">{selectedExercise.name}</h2>
+              {selectedExercise.requiresProp && (
+                <span className="shrink-0 rounded-md bg-slate-800 border border-slate-700 px-1.5 py-0.5 text-[10px] font-bold text-slate-300">
+                  {selectedExercise.requiresProp === 'wall' ? '벽 필요' : '의자 필요'}
+                </span>
+              )}
+            </div>
             <div className="mt-1 flex flex-wrap gap-1">
               {selectedExercise.targetMuscles.map((m) => (
                 <span
@@ -223,6 +240,23 @@ export function PostureLabPage() {
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
+              onClick={() => toggleExcludedExercise(selectedExercise.id)}
+              aria-label={
+                settings.excludedExerciseIds.includes(selectedExercise.id)
+                  ? '추천 제외 해제'
+                  : '추천에서 제외'
+              }
+              className={`inline-flex items-center gap-1 rounded-xl px-2.5 h-9 text-xs font-bold border transition ${
+                settings.excludedExerciseIds.includes(selectedExercise.id)
+                  ? 'bg-rose-500/20 border-rose-400/60 text-rose-300'
+                  : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-rose-300'
+              }`}
+            >
+              <Ban className="w-3.5 h-3.5" />
+              {settings.excludedExerciseIds.includes(selectedExercise.id) ? '제외됨' : '제외'}
+            </button>
+            <button
+              type="button"
               onClick={() => handleSpeakGuide(selectedExercise)}
               aria-label="음성 가이드"
               className={`flex h-9 w-9 items-center justify-center rounded-xl border transition ${
@@ -236,7 +270,7 @@ export function PostureLabPage() {
             <button
               type="button"
               onClick={() => handlePracticeSingle(selectedExercise)}
-              className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3.5 h-9 text-xs font-black text-slate-950 transition"
+              className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3 h-9 text-xs font-black text-slate-950 transition"
             >
               <Play className="w-3.5 h-3.5 fill-slate-950" />
               연습

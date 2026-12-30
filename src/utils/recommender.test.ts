@@ -118,7 +118,7 @@ describe('Smart Recommendation Engine', () => {
     const easyLogs: WorkoutLog[] = [
       {
         id: 'e1',
-        dateIso: hoursBefore(60),
+        dateIso: hoursBefore(180),
         routineId: 'r1',
         routineTitle: '루틴 1',
         durationSec: 1100,
@@ -131,7 +131,7 @@ describe('Smart Recommendation Engine', () => {
       },
       {
         id: 'e2',
-        dateIso: hoursBefore(100),
+        dateIso: hoursBefore(230),
         routineId: 'r2',
         routineTitle: '루틴 2',
         durationSec: 1100,
@@ -309,5 +309,38 @@ describe('Smart Recommendation Engine', () => {
         }
       }
     }
+  });
+
+  it('strictly excludes user-marked non-preferred / prop-constrained exercises (e.g. Wall Sit) across all courses', () => {
+    const excluded = ['bw_wall_sit', 'bw_bulgarian_split_squat', 'bw_chair_dips', 'wu_cat_cow', 'cd_child_pose'];
+    for (const variantIndex of [0, 1, 2, 3, 4]) {
+      for (const condition of ['good', 'normal', 'tired'] as const) {
+        const routine = generateSmartRoutine({
+          durationMinutes: 20,
+          condition,
+          logs: [],
+          hasKettlebell: false,
+          excludedExerciseIds: excluded,
+          variantIndex,
+          now: BASE_NOW,
+        });
+        const allIds = [
+          ...(routine.warmupItems ?? []).map((i) => i.exerciseId),
+          ...routine.items.map((i) => i.exerciseId),
+          ...(routine.cooldownItems ?? []).map((i) => i.exerciseId),
+        ];
+        for (const exId of excluded) {
+          expect(allIds).not.toContain(exId);
+        }
+      }
+    }
+
+    const presets = getPresetRoutines([], true, 16, ['kb_rdl', 'wu_cat_cow']);
+    const presetIds = [
+      ...(presets[0].warmupItems ?? []).map((i) => i.exerciseId),
+      ...presets[0].items.map((i) => i.exerciseId),
+    ];
+    expect(presetIds).not.toContain('kb_rdl');
+    expect(presetIds).not.toContain('wu_cat_cow');
   });
 });

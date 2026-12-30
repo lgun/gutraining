@@ -374,59 +374,113 @@ type SplitFocus =
 function buildWarmupItems(
   durationMinutes: DurationOption,
   focus: SplitFocus,
+  excludedSet: ReadonlySet<string> = new Set(),
+  variantIndex = 0,
 ): RoutineExerciseItem[] {
   const orderedIds =
     focus === 'upper_core_recovery'
-      ? ['wu_arm_circles', 'wu_cat_cow', 'wu_hip_hinge_reach', 'wu_dynamic_march']
+      ? [
+          'wu_arm_circles',
+          'wu_scapular_warmup',
+          'wu_cat_cow',
+          'wu_hip_hinge_reach',
+          'wu_squat_reach',
+          'wu_dynamic_march',
+        ]
       : focus === 'lower_core_split'
-        ? ['wu_hip_hinge_reach', 'wu_dynamic_march', 'wu_cat_cow', 'wu_arm_circles']
-        : ['wu_cat_cow', 'wu_arm_circles', 'wu_hip_hinge_reach', 'wu_dynamic_march'];
+        ? [
+            'wu_hip_hinge_reach',
+            'wu_squat_reach',
+            'wu_dynamic_march',
+            'wu_cat_cow',
+            'wu_arm_circles',
+            'wu_scapular_warmup',
+          ]
+        : [
+            'wu_cat_cow',
+            'wu_squat_reach',
+            'wu_arm_circles',
+            'wu_hip_hinge_reach',
+            'wu_dynamic_march',
+            'wu_scapular_warmup',
+          ];
 
   const count = durationMinutes === 10 ? 3 : 4;
   const workSec = durationMinutes === 10 ? 30 : durationMinutes === 20 ? 35 : 45;
   const restSec = 10;
 
-  return orderedIds
-    .slice(0, count)
-    .map((id) => EXERCISE_MAP[id] ?? WARMUP_EXERCISES[0])
-    .filter((ex): ex is Exercise => Boolean(ex))
-    .map((ex) => ({
-      exerciseId: ex.id,
-      workSec,
-      restSec,
-      reps: null,
-      sets: 1,
-      phase: 'warmup',
-    }));
+  const shift = variantIndex > 0 ? variantIndex % orderedIds.length : 0;
+  const rotatedIds = [...orderedIds.slice(shift), ...orderedIds.slice(0, shift)];
+
+  const allowed = rotatedIds
+    .map((id) => EXERCISE_MAP[id])
+    .filter((ex): ex is Exercise => Boolean(ex) && !excludedSet.has(ex.id));
+  const pool = allowed.length > 0 ? allowed : WARMUP_EXERCISES;
+
+  return pool.slice(0, Math.min(count, pool.length)).map((ex) => ({
+    exerciseId: ex.id,
+    workSec,
+    restSec,
+    reps: null,
+    sets: 1,
+    phase: 'warmup',
+  }));
 }
 
 function buildCooldownItems(
   durationMinutes: DurationOption,
   focus: SplitFocus,
+  excludedSet: ReadonlySet<string> = new Set(),
+  variantIndex = 0,
 ): RoutineExerciseItem[] {
   const orderedIds =
     focus === 'upper_core_recovery'
-      ? ['cd_child_pose', 'cd_chest_opener', 'cd_knee_to_chest', 'cd_hamstring_stretch']
+      ? [
+          'cd_child_pose',
+          'cd_chest_opener',
+          'cd_cobra_stretch',
+          'cd_knee_to_chest',
+          'cd_hamstring_stretch',
+          'cd_hip_flexor_stretch',
+        ]
       : focus === 'lower_core_split'
-        ? ['cd_hamstring_stretch', 'cd_knee_to_chest', 'cd_child_pose', 'cd_chest_opener']
-        : ['cd_child_pose', 'cd_hamstring_stretch', 'cd_knee_to_chest', 'cd_chest_opener'];
+        ? [
+            'cd_hamstring_stretch',
+            'cd_hip_flexor_stretch',
+            'cd_knee_to_chest',
+            'cd_child_pose',
+            'cd_cobra_stretch',
+            'cd_chest_opener',
+          ]
+        : [
+            'cd_child_pose',
+            'cd_hamstring_stretch',
+            'cd_hip_flexor_stretch',
+            'cd_cobra_stretch',
+            'cd_knee_to_chest',
+            'cd_chest_opener',
+          ];
 
   const count = durationMinutes === 10 ? 3 : 4;
   const workSec = durationMinutes === 10 ? 35 : durationMinutes === 20 ? 40 : 50;
   const restSec = durationMinutes === 30 ? 10 : 5;
 
-  return orderedIds
-    .slice(0, count)
-    .map((id) => EXERCISE_MAP[id] ?? COOLDOWN_EXERCISES[0])
-    .filter((ex): ex is Exercise => Boolean(ex))
-    .map((ex) => ({
-      exerciseId: ex.id,
-      workSec,
-      restSec,
-      reps: null,
-      sets: 1,
-      phase: 'cooldown',
-    }));
+  const shift = variantIndex > 0 ? variantIndex % orderedIds.length : 0;
+  const rotatedIds = [...orderedIds.slice(shift), ...orderedIds.slice(0, shift)];
+
+  const allowed = rotatedIds
+    .map((id) => EXERCISE_MAP[id])
+    .filter((ex): ex is Exercise => Boolean(ex) && !excludedSet.has(ex.id));
+  const pool = allowed.length > 0 ? allowed : COOLDOWN_EXERCISES;
+
+  return pool.slice(0, Math.min(count, pool.length)).map((ex) => ({
+    exerciseId: ex.id,
+    workSec,
+    restSec,
+    reps: null,
+    sets: 1,
+    phase: 'cooldown',
+  }));
 }
 
 /**
@@ -520,18 +574,49 @@ export function getPresetRoutines(
   logs: WorkoutLog[] = [],
   hasKettlebell = true,
   kettlebellWeightKg = 16,
+  excludedExerciseIds: string[] = [],
 ): WorkoutRoutine[] {
-  const mainCircuitIds = hasKettlebell
-    ? ['kb_goblet_squat', 'kb_two_hand_swing', 'kb_rdl', 'kb_one_arm_row', 'bw_plank']
-    : ['bw_squat', 'bw_reverse_lunge', 'bw_pushup', 'bw_superman_ytw', 'bw_plank'];
+  const excludedSet = new Set(excludedExerciseIds);
+  const preferredCircuitIds = hasKettlebell
+    ? [
+        'kb_goblet_squat',
+        'kb_two_hand_swing',
+        'kb_rdl',
+        'kb_one_arm_row',
+        'bw_plank',
+        'kb_sumo_deadlift',
+        'kb_floor_press',
+        'kb_halo',
+        'bw_deadbug',
+      ]
+    : [
+        'bw_squat',
+        'bw_reverse_lunge',
+        'bw_pushup',
+        'bw_superman_ytw',
+        'bw_plank',
+        'bw_sumo_squat',
+        'bw_wide_pushup',
+        'bw_shoulder_tap',
+        'bw_deadbug',
+      ];
 
-  const rawCircuitItems = mainCircuitIds
+  const mainCircuitPool = preferredCircuitIds
     .map((id) => EXERCISE_MAP[id])
-    .filter((ex): ex is Exercise => Boolean(ex))
-    .map((ex) => buildItemWithOverload(ex, logs, 0, 1));
+    .filter((ex): ex is Exercise => Boolean(ex) && !excludedSet.has(ex.id));
 
-  const circuitWarmup = buildWarmupItems(20, 'full_body_fatburn');
-  const circuitCooldown = buildCooldownItems(20, 'full_body_fatburn');
+  const mainCircuitExercises =
+    mainCircuitPool.length >= 3
+      ? mainCircuitPool.slice(0, 5)
+      : preferredCircuitIds
+          .slice(0, 5)
+          .map((id) => EXERCISE_MAP[id])
+          .filter((ex): ex is Exercise => Boolean(ex));
+
+  const rawCircuitItems = mainCircuitExercises.map((ex) => buildItemWithOverload(ex, logs, 0, 1));
+
+  const circuitWarmup = buildWarmupItems(20, 'full_body_fatburn', excludedSet);
+  const circuitCooldown = buildCooldownItems(20, 'full_body_fatburn', excludedSet);
   const calibratedCircuit = calibrateCourseDuration(
     circuitWarmup,
     rawCircuitItems,
@@ -604,6 +689,8 @@ export function generateSmartRoutine(params: {
   logs: WorkoutLog[];
   hasKettlebell?: boolean;
   kettlebellWeightKg?: number;
+  /** 비선호/환경 제약으로 추천에서 제외할 운동 ID 목록 */
+  excludedExerciseIds?: string[];
   /** 다른 조합 셔플 인덱스 (0 = 기본 최적 추천, 1+ = 균형 잡힌 대안 조합) */
   variantIndex?: number;
   now?: Date;
@@ -614,9 +701,11 @@ export function generateSmartRoutine(params: {
     logs,
     hasKettlebell = true,
     kettlebellWeightKg = 16,
+    excludedExerciseIds = [],
     variantIndex = 0,
     now = new Date(),
   } = params;
+  const excludedSet = new Set(excludedExerciseIds);
   const fatigue = calculateMuscleFatigue(logs, now);
 
   // 최근 7일(168시간) 내 수행한 본 운동 종목 다양성 순환 페널티 계산
@@ -639,10 +728,12 @@ export function generateSmartRoutine(params: {
     }
   });
 
-  // 본 운동 후보군 (웜업/스트레칭 제외 + 보유 장비 필터)
-  const availableExercises = hasKettlebell
+  // 본 운동 후보군 (웜업/스트레칭 제외 + 보유 장비 필터 + 사용자 비선호/제외 필터)
+  const equipmentFiltered = hasKettlebell
     ? MAIN_EXERCISES
     : MAIN_EXERCISES.filter((ex) => ex.equipment === 'bodyweight');
+  const nonExcluded = equipmentFiltered.filter((ex) => !excludedSet.has(ex.id));
+  const availableExercises = nonExcluded.length >= 3 ? nonExcluded : equipmentFiltered;
 
   const lowerFatigue = Math.max(fatigue.legs, fatigue.glutes);
   const upperFatigue = Math.max(fatigue.chest, fatigue.shoulders, fatigue.back);
@@ -845,8 +936,8 @@ export function generateSmartRoutine(params: {
   });
 
   const rawMainItems = picked.map((ex) => buildItemWithOverload(ex, logs, restOffset, 1));
-  const warmupItems = buildWarmupItems(durationMinutes, focus);
-  const cooldownItems = buildCooldownItems(durationMinutes, focus);
+  const warmupItems = buildWarmupItems(durationMinutes, focus, excludedSet, variantIndex);
+  const cooldownItems = buildCooldownItems(durationMinutes, focus, excludedSet, variantIndex);
 
   // 선택한 시간(10분/20분/30분)을 3단계 전체 합계가 정확히 채우도록 자동 보정
   const targetSec = durationMinutes * 60;

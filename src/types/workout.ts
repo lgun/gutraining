@@ -41,7 +41,23 @@ export type PoseArchetype =
   | 'child_pose'
   | 'hamstring_stretch'
   | 'knee_to_chest'
-  | 'chest_opener';
+  | 'chest_opener'
+  | 'kb_sumo_deadlift'
+  | 'kb_halo'
+  | 'kb_floor_press'
+  | 'kb_goblet_lunge'
+  | 'side_lunge'
+  | 'calf_raise'
+  | 'bw_good_morning'
+  | 'diamond_pushup'
+  | 'wide_pushup'
+  | 'shoulder_tap'
+  | 'bicycle_crunch'
+  | 'leg_raise'
+  | 'squat_reach'
+  | 'scapular_warmup'
+  | 'cobra_stretch'
+  | 'hip_flexor_stretch';
 
 export interface PostureGuide {
   setup: string[];
@@ -74,6 +90,8 @@ export interface Exercise {
   isHold?: boolean;
   /** 편측(좌우 교대) 운동 여부 */
   isUnilateral?: boolean;
+  /** 벽 또는 의자/소파 등 보조 공간/소품 필요 여부 */
+  requiresProp?: 'wall' | 'chair';
   defaultWorkSec: number;
   defaultRestSec: number;
   defaultReps: number | null;
@@ -164,6 +182,8 @@ export interface AppSettings {
   onboardingCompleted: boolean;
   hasKettlebell: boolean;
   kettlebellWeightKg: number;
+  /** 사용자가 비선호/환경 제약(예: 벽 없음)으로 추천에서 제외한 운동 ID 목록 */
+  excludedExerciseIds: string[];
   ttsEnabled: boolean;
   sfxEnabled: boolean;
   metronomeEnabled: boolean;

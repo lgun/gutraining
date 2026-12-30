@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  Ban,
   Bell,
   BellRing,
   Dumbbell,
@@ -11,7 +12,9 @@ import {
   User,
   Vibrate,
   Volume2,
+  X,
 } from 'lucide-react';
+import { EXERCISES, EXERCISE_MAP } from '../data/exercises';
 import { useWorkoutStore } from '../store/useWorkoutStore';
 import { playWorkStart, speakKorean, unlockAudio } from '../utils/audio';
 import {
@@ -34,10 +37,19 @@ export function SettingsPage() {
   const {
     settings,
     updateSettings,
+    toggleExcludedExercise,
+    setPropExcluded,
     updateNotification,
     reopenOnboarding,
     resetAllData,
   } = useWorkoutStore();
+
+  const wallIds = EXERCISES.filter((e) => e.requiresProp === 'wall').map((e) => e.id);
+  const chairIds = EXERCISES.filter((e) => e.requiresProp === 'chair').map((e) => e.id);
+  const allWallExcluded =
+    wallIds.length > 0 && wallIds.every((id) => settings.excludedExerciseIds.includes(id));
+  const allChairExcluded =
+    chairIds.length > 0 && chairIds.every((id) => settings.excludedExerciseIds.includes(id));
   const [noticeMsg, setNoticeMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
 
@@ -230,6 +242,62 @@ export function SettingsPage() {
                   }`}
                 >
                   {kg}kg
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* 비선호 / 공간 제약 동작 제외 */}
+      <section className="rounded-3xl border border-slate-800 bg-slate-900/90 p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Ban className="w-4 h-4 text-rose-400" />
+            <span className="text-sm font-bold text-white">제외한 운동</span>
+          </div>
+          <span className="rounded-lg bg-slate-950 px-2 py-0.5 text-[11px] font-bold text-slate-400">
+            {settings.excludedExerciseIds.length}개
+          </span>
+        </div>
+
+        <div className="divide-y divide-slate-800/80 rounded-2xl bg-slate-950 border border-slate-800 px-3">
+          <div className="flex items-center justify-between py-2.5 gap-3">
+            <div>
+              <div className="text-xs font-bold text-slate-100">벽 필요 동작 제외</div>
+              <div className="text-[10px] text-slate-500">월 싯</div>
+            </div>
+            <Switch
+              checked={allWallExcluded}
+              onChange={(v) => setPropExcluded('wall', v)}
+            />
+          </div>
+          <div className="flex items-center justify-between py-2.5 gap-3">
+            <div>
+              <div className="text-xs font-bold text-slate-100">의자 필요 동작 제외</div>
+              <div className="text-[10px] text-slate-500">불가리안 스플릿 스쿼트 · 체어 딥스</div>
+            </div>
+            <Switch
+              checked={allChairExcluded}
+              onChange={(v) => setPropExcluded('chair', v)}
+            />
+          </div>
+        </div>
+
+        {settings.excludedExerciseIds.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 pt-0.5">
+            {settings.excludedExerciseIds.map((id) => {
+              const ex = EXERCISE_MAP[id];
+              if (!ex) return null;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => toggleExcludedExercise(id)}
+                  className="inline-flex items-center gap-1 rounded-full border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1 text-[11px] font-bold text-rose-200 transition"
+                >
+                  <span>{ex.name}</span>
+                  <X className="w-3 h-3 text-rose-400" />
                 </button>
               );
             })}

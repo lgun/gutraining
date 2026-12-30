@@ -26,6 +26,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   onboardingCompleted: false,
   hasKettlebell: true,
   kettlebellWeightKg: 16,
+  excludedExerciseIds: [],
   ttsEnabled: true,
   sfxEnabled: true,
   metronomeEnabled: false,
@@ -68,6 +69,9 @@ function createInitialPersistedState(): PersistedState {
     settings: {
       ...DEFAULT_SETTINGS,
       ...(loaded.settings ?? {}),
+      excludedExerciseIds: Array.isArray(loaded.settings?.excludedExerciseIds)
+        ? loaded.settings.excludedExerciseIds
+        : [],
       notification: {
         ...DEFAULT_SETTINGS.notification,
         ...(loaded.settings?.notification ?? {}),
@@ -104,6 +108,8 @@ interface WorkoutStoreState extends PersistedState {
   addWeightEntry: (weightKg: number, dateIso?: string) => void;
   deleteWeightEntry: (id: string) => void;
   updateSettings: (partial: Partial<AppSettings>) => void;
+  toggleExcludedExercise: (exerciseId: string) => void;
+  setPropExcluded: (prop: 'wall' | 'chair', exclude: boolean) => void;
   updateNotification: (partial: Partial<NotificationSchedule>) => void;
   completeOnboarding: (payload: OnboardingPayload) => void;
   reopenOnboarding: () => void;
@@ -233,6 +239,36 @@ export const useWorkoutStore = create<WorkoutStoreState>((set) => ({
   updateSettings: (partial) =>
     set((state) => {
       const settings = { ...state.settings, ...partial };
+      const next = { ...state, settings };
+      persistSlice(next);
+      return { settings };
+    }),
+
+  toggleExcludedExercise: (exerciseId) =>
+    set((state) => {
+      const current = state.settings.excludedExerciseIds ?? [];
+      const exists = current.includes(exerciseId);
+      const excludedExerciseIds = exists
+        ? current.filter((id) => id !== exerciseId)
+        : [...current, exerciseId];
+      const settings: AppSettings = { ...state.settings, excludedExerciseIds };
+      const next = { ...state, settings };
+      persistSlice(next);
+      return { settings };
+    }),
+
+  setPropExcluded: (prop, exclude) =>
+    set((state) => {
+      const propIds = EXERCISES.filter((ex) => ex.requiresProp === prop).map((ex) => ex.id);
+      const current = new Set(state.settings.excludedExerciseIds ?? []);
+      for (const id of propIds) {
+        if (exclude) current.add(id);
+        else current.delete(id);
+      }
+      const settings: AppSettings = {
+        ...state.settings,
+        excludedExerciseIds: Array.from(current),
+      };
       const next = { ...state, settings };
       persistSlice(next);
       return { settings };
