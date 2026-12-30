@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Check, ChevronDown, ChevronUp, Plus, Trash2, X } from 'lucide-react';
 import { RPE_LABELS, type RpeRating, type WeightEntry, type WorkoutLog } from '../../types/workout';
+import { useBackHandler } from '../../utils/backNavigation';
 
 interface WeightChartProps {
   entries: WeightEntry[];
@@ -31,6 +32,9 @@ export function WeightChart({
   const [inputVal, setInputVal] = useState(currentWeight.toFixed(1));
   const [showInput, setShowInput] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+
+  useBackHandler(showInput, () => setShowInput(false));
+  useBackHandler(showHistory, () => setShowHistory(false));
 
   const isGainGoal = targetWeightKg > startWeightKg;
   const isMaintainGoal = Math.abs(targetWeightKg - startWeightKg) < 0.05;

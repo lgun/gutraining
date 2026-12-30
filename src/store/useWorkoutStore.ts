@@ -89,9 +89,11 @@ export interface OnboardingPayload {
 
 interface WorkoutStoreState extends PersistedState {
   activeTab: AppTab;
+  tabHistory: AppTab[];
   activeRoutine: WorkoutRoutine | null;
   selectedLabExerciseId: string;
   setActiveTab: (tab: AppTab) => void;
+  goBackTab: () => boolean;
   setSelectedLabExerciseId: (id: string) => void;
   openExerciseInLab: (id: string) => void;
   setSelectedDuration: (duration: DurationOption) => void;
@@ -123,20 +125,51 @@ function persistSlice(state: PersistedState): void {
 export const useWorkoutStore = create<WorkoutStoreState>((set) => ({
   ...initialPersisted,
   activeTab: 'home',
+  tabHistory: [],
   activeRoutine: null,
   selectedLabExerciseId: initialPersisted.settings.hasKettlebell
     ? EXERCISES[0].id
     : EXERCISES.find((e) => e.equipment === 'bodyweight')?.id ?? EXERCISES[0].id,
 
-  setActiveTab: (activeTab) => set({ activeTab }),
+  setActiveTab: (nextTab) =>
+    set((state) => {
+      if (state.activeTab === nextTab) return state;
+      const nextHistory =
+        nextTab === 'home'
+          ? []
+          : [...state.tabHistory.filter((t) => t !== nextTab), state.activeTab].slice(-6);
+      return { activeTab: nextTab, tabHistory: nextHistory };
+    }),
+
+  goBackTab: () => {
+    let handled = false;
+    set((state) => {
+      if (state.tabHistory.length > 0) {
+        const nextHistory = [...state.tabHistory];
+        const prevTab = nextHistory.pop()!;
+        handled = true;
+        return { activeTab: prevTab, tabHistory: nextHistory };
+      }
+      if (state.activeTab !== 'home') {
+        handled = true;
+        return { activeTab: 'home', tabHistory: [] };
+      }
+      return state;
+    });
+    return handled;
+  },
 
   setSelectedLabExerciseId: (selectedLabExerciseId) => set({ selectedLabExerciseId }),
 
   openExerciseInLab: (id) =>
-    set({
+    set((state) => ({
       selectedLabExerciseId: id,
       activeTab: 'lab',
-    }),
+      tabHistory:
+        state.activeTab === 'lab'
+          ? state.tabHistory
+          : [...state.tabHistory.filter((t) => t !== 'lab'), state.activeTab].slice(-6),
+    })),
 
   setSelectedDuration: (selectedDuration) =>
     set((state) => {
@@ -153,10 +186,14 @@ export const useWorkoutStore = create<WorkoutStoreState>((set) => ({
     }),
 
   startRoutine: (routine) =>
-    set({
+    set((state) => ({
       activeRoutine: routine,
       activeTab: 'player',
-    }),
+      tabHistory:
+        state.activeTab === 'player'
+          ? state.tabHistory
+          : [...state.tabHistory.filter((t) => t !== 'player'), state.activeTab].slice(-6),
+    })),
 
   clearActiveRoutine: () => set({ activeRoutine: null }),
 

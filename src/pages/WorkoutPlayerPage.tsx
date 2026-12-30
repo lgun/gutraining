@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   CheckCircle2,
   Music,
   Pause,
@@ -13,7 +14,13 @@ import {
 } from 'lucide-react';
 import { EXERCISE_MAP } from '../data/exercises';
 import { useWorkoutStore } from '../store/useWorkoutStore';
-import { RPE_LABELS, type CompletedExerciseLog, type RpeRating } from '../types/workout';
+import {
+  ROUTINE_PHASE_LABELS,
+  RPE_LABELS,
+  type CompletedExerciseLog,
+  type RoutinePhase,
+  type RpeRating,
+} from '../types/workout';
 import {
   playCountdownTick,
   playMetronomeBeat,
@@ -25,6 +32,7 @@ import {
   stopSpeech,
   unlockAudio,
 } from '../utils/audio';
+import { useBackHandler } from '../utils/backNavigation';
 import {
   setScreenKeepAwake,
   triggerHapticImpact,
@@ -42,6 +50,24 @@ import { PostureThumbnail } from '../components/posture/PostureThumbnail';
 type PlayerPhase = 'ready' | 'work' | 'rest' | 'completed';
 
 const READY_SECONDS = 5;
+
+const STAGE_ORDER: Record<RoutinePhase, number> = {
+  warmup: 1,
+  main: 2,
+  cooldown: 3,
+};
+
+const STAGE_PILL_STYLE: Record<RoutinePhase, string> = {
+  warmup: 'bg-amber-500/15 border-amber-400/40 text-amber-300',
+  main: 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300',
+  cooldown: 'bg-sky-500/15 border-sky-400/40 text-sky-300',
+};
+
+const STAGE_BAR_ACTIVE: Record<RoutinePhase, string> = {
+  warmup: 'bg-amber-400',
+  main: 'bg-emerald-400',
+  cooldown: 'bg-sky-400',
+};
 
 export function WorkoutPlayerPage() {
   const {
@@ -62,6 +88,11 @@ export function WorkoutPlayerPage() {
     [activeRoutine],
   );
 
+  const hasMultiStage = useMemo(() => {
+    const phases = new Set(steps.map((s) => s.phase));
+    return phases.size > 1;
+  }, [steps]);
+
   const [stepIdx, setStepIdx] = useState(0);
   const [phase, setPhase] = useState<PlayerPhase>('ready');
   const [secondsLeft, setSecondsLeft] = useState(READY_SECONDS);
@@ -76,6 +107,29 @@ export function WorkoutPlayerPage() {
   const sideSwitchFiredStepRef = useRef(-1);
   const sideSwitchTimerRef = useRef<number | null>(null);
   const wasRunningBeforeStopRef = useRef(false);
+
+  const handleOpenStopConfirm = () => {
+    wasRunningBeforeStopRef.current = isRunning;
+    setIsRunning(false);
+    setShowStopConfirm(true);
+  };
+
+  const handleResumeFromStop = () => {
+    setShowStopConfirm(false);
+    setIsRunning(wasRunningBeforeStopRef.current);
+  };
+
+  // 안드로이드 뒤로가기: 운동 중에는 종료 확인창 표시, 확인창 열려있으면 닫기, 완료 화면에서는 홈 복귀
+  useBackHandler(Boolean(activeRoutine) && phase !== 'completed' && !showStopConfirm, () => {
+    handleOpenStopConfirm();
+  });
+  useBackHandler(showStopConfirm, () => {
+    handleResumeFromStop();
+  });
+  useBackHandler(Boolean(activeRoutine) && phase === 'completed', () => {
+    clearActiveRoutine();
+    setActiveTab('home');
+  });
 
   useEffect(() => {
     if (!activeRoutine || steps.length === 0) {
@@ -93,9 +147,16 @@ export function WorkoutPlayerPage() {
     setShowStopConfirm(false);
     setIsRunning(true);
 
-    const firstEx = EXERCISE_MAP[steps[0].exerciseId];
+    const firstStep = steps[0];
+    const firstEx = EXERCISE_MAP[firstStep.exerciseId];
     if (firstEx) {
-      speakKorean(`${firstEx.name}, 준비하세요.`, settings.ttsEnabled);
+      const stagePrefix =
+        firstStep.phase === 'warmup'
+          ? '1단계 웜업을 시작합니다. '
+          : firstStep.phase === 'cooldown'
+            ? '마무리 스트레칭입니다. '
+            : '';
+      speakKorean(`${stagePrefix}${firstEx.name}, 준비하세요.`, settings.ttsEnabled);
     }
 
     return () => {
@@ -166,7 +227,7 @@ export function WorkoutPlayerPage() {
         setIsRunning(false);
         playWorkoutComplete(settings.sfxEnabled);
         triggerHapticSuccess(settings.hapticsEnabled);
-        speakKorean('운동 완료! 수고하셨습니다.', settings.ttsEnabled);
+        speakKorean('코스 완료! 오늘도 정말 수고하셨습니다.', settings.ttsEnabled);
         return;
       }
 
@@ -177,7 +238,17 @@ export function WorkoutPlayerPage() {
         playRestStart(settings.sfxEnabled);
         triggerHapticImpact(settings.hapticsEnabled, 'medium');
         const nextName = nextExercise ? nextExercise.name : '다음 동작';
-        speakKorean(`휴식. 다음은 ${nextName}`, settings.ttsEnabled);
+        if (nextStep && nextStep.phase !== currentStep.phase) {
+          if (nextStep.phase === 'main') {
+            speakKorean(`웜업 완료! 잠시 후 본 운동, ${nextName}을 시작합니다.`, settings.ttsEnabled);
+          } else if (nextStep.phase === 'cooldown') {
+            speakKorean(`본 운동 완료! 이제 마무리 스트레칭, ${nextName}으로 근육을 풀어주세요.`, settings.ttsEnabled);
+          } else {
+            speakKorean(`휴식. 다음은 ${nextName}`, settings.ttsEnabled);
+          }
+        } else {
+          speakKorean(`휴식. 다음은 ${nextName}`, settings.ttsEnabled);
+        }
       } else {
         const nextIdx = stepIdx + 1;
         sideSwitchFiredStepRef.current = -1;
@@ -216,6 +287,7 @@ export function WorkoutPlayerPage() {
     steps,
     activeRoutine,
     currentStep,
+    nextStep,
     currentExercise,
     nextExercise,
     settings.sfxEnabled,
@@ -344,17 +416,6 @@ export function WorkoutPlayerPage() {
     }
   };
 
-  const handleOpenStopConfirm = () => {
-    wasRunningBeforeStopRef.current = isRunning;
-    setIsRunning(false);
-    setShowStopConfirm(true);
-  };
-
-  const handleResumeFromStop = () => {
-    setShowStopConfirm(false);
-    setIsRunning(wasRunningBeforeStopRef.current);
-  };
-
   const handleFinishNow = () => {
     stopSpeech();
     setShowStopConfirm(false);
@@ -404,7 +465,7 @@ export function WorkoutPlayerPage() {
     setActiveTab('home');
   };
 
-  // 대기 상태: 그림 카드 원터치 시작
+  // 대기 상태: 3단계 풀코스 원터치 시작
   if (!activeRoutine || !currentStep || !currentExercise) {
     const quickSmart = generateSmartRoutine({
       durationMinutes: selectedDuration,
@@ -419,28 +480,42 @@ export function WorkoutPlayerPage() {
       settings.kettlebellWeightKg,
     );
     const heroEx = EXERCISE_MAP[quickSmart.items[0]?.exerciseId ?? 'bw_squat'];
+    const ps = quickSmart.phaseSummary;
 
     return (
-      <div className="space-y-4 pb-24">
+      <div className="space-y-4 pb-32">
         <header className="pt-1">
           <h1 className="text-xl font-black text-white">운동</h1>
         </header>
 
         <div className="rounded-3xl border border-emerald-500/30 bg-slate-900/90 p-4 space-y-3">
           {heroEx && <PostureThumbnail exercise={heroEx} className="w-full h-40" />}
-          <div className="flex items-center justify-between">
-            <div className="text-base font-black text-white">{quickSmart.title}</div>
-            <span className="rounded-lg bg-emerald-500/15 px-2.5 py-1 text-xs font-bold text-emerald-300">
-              {quickSmart.rounds}R · {quickSmart.estimatedMinutes}분
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-base font-black text-white truncate">{quickSmart.title}</div>
+            <span className="shrink-0 rounded-lg bg-emerald-500/15 px-2.5 py-1 text-xs font-bold text-emerald-300">
+              총 {quickSmart.estimatedMinutes}분
             </span>
           </div>
+          {ps && (
+            <div className="grid grid-cols-3 gap-1.5 text-center text-[11px] font-bold">
+              <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 py-1.5 text-amber-300">
+                웜업 {ps.warmupMin}분
+              </div>
+              <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 py-1.5 text-emerald-300">
+                본 운동 {ps.mainMin}분
+              </div>
+              <div className="rounded-xl bg-sky-500/10 border border-sky-500/25 py-1.5 text-sky-300">
+                스트레칭 {ps.cooldownMin}분
+              </div>
+            </div>
+          )}
           <button
             type="button"
             onClick={() => startRoutine(quickSmart)}
             className="w-full flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 py-3.5 text-sm font-black text-slate-950 transition"
           >
             <Play className="w-4 h-4 fill-slate-950" />
-            시작하기
+            {quickSmart.estimatedMinutes}분 코스 시작
           </button>
         </div>
 
@@ -469,16 +544,16 @@ export function WorkoutPlayerPage() {
   if (phase === 'completed') {
     const mins = Math.max(1, Math.round(elapsedTotalSec / 60));
     return (
-      <div className="space-y-5 pb-24 pt-6">
+      <div className="space-y-5 pb-12 pt-6">
         <div className="rounded-3xl border border-emerald-500/40 bg-gradient-to-b from-emerald-950/40 to-slate-900 p-6 text-center space-y-3">
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400">
             <CheckCircle2 className="w-9 h-9" />
           </div>
-          <h1 className="text-2xl font-black text-white">완료!</h1>
+          <h1 className="text-2xl font-black text-white">코스 완료!</h1>
           <div className="flex items-center justify-center gap-3 text-sm font-bold">
             <span className="rounded-xl bg-slate-950 px-3 py-1.5 text-emerald-300">{mins}분</span>
             <span className="rounded-xl bg-slate-950 px-3 py-1.5 text-slate-200">
-              {Math.min(steps.length, stepIdx + 1)}세트
+              {Math.min(steps.length, stepIdx + 1)}단계 완료
             </span>
           </div>
         </div>
@@ -530,21 +605,28 @@ export function WorkoutPlayerPage() {
     .split('·')
     .map((s) => s.trim());
 
+  const currentStage = currentStep.phase;
+  const stageBadgeText = hasMultiStage
+    ? currentStage === 'main'
+      ? `${STAGE_ORDER[currentStage]}/3 ${ROUTINE_PHASE_LABELS[currentStage]} · R${currentStep.round}/${currentStep.totalRounds}`
+      : `${STAGE_ORDER[currentStage]}/3 ${ROUTINE_PHASE_LABELS[currentStage]}`
+    : `R${currentStep.round}/${currentStep.totalRounds}`;
+
   return (
-    <div className="space-y-2.5 pb-20">
-      {/* Segmented Story-Style Progress Bar */}
+    <div className="space-y-2.5 pb-10">
+      {/* 3-Stage Color-Coded Progress Bar */}
       <div className="pt-1 space-y-2">
-        <div className="flex gap-1">
+        <div className="flex gap-0.5">
           {steps.map((s, idx) => (
             <div
               key={s.stepIndex}
               className={`h-1.5 flex-1 rounded-full transition-colors ${
                 idx < stepIdx
-                  ? 'bg-emerald-400'
+                  ? STAGE_BAR_ACTIVE[s.phase]
                   : idx === stepIdx
                     ? phase === 'rest'
-                      ? 'bg-sky-400'
-                      : 'bg-emerald-500'
+                      ? 'bg-white/75'
+                      : STAGE_BAR_ACTIVE[s.phase]
                     : 'bg-slate-800'
               }`}
             />
@@ -552,16 +634,26 @@ export function WorkoutPlayerPage() {
         </div>
 
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="rounded-lg bg-slate-900 border border-slate-800 px-2 py-1 text-[11px] font-black text-emerald-300">
-              R{currentStep.round}/{currentStep.totalRounds}
+          <div className="flex items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={handleOpenStopConfirm}
+              aria-label="나가기"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-300 hover:text-white"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <span
+              className={`shrink-0 rounded-lg border px-2 py-1 text-[11px] font-black ${STAGE_PILL_STYLE[currentStage]}`}
+            >
+              {stageBadgeText}
             </span>
-            <span className="text-xs font-bold text-slate-400">
-              {stepIdx + 1} / {steps.length}
+            <span className="text-xs font-bold text-slate-400 tabular-nums">
+              {stepIdx + 1}/{steps.length}
             </span>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => updateSettings({ ttsEnabled: !settings.ttsEnabled })}
@@ -618,7 +710,11 @@ export function WorkoutPlayerPage() {
         <div className="text-center">
           <div className="flex items-center justify-center gap-1.5">
             <h2 className="text-lg font-black text-white">
-              {phase === 'rest' ? '휴식' : currentExercise.name}
+              {phase === 'rest'
+                ? nextStep && nextStep.phase !== currentStep.phase
+                  ? `${ROUTINE_PHASE_LABELS[nextStep.phase]} 준비`
+                  : '휴식'
+                : currentExercise.name}
             </h2>
             {phase !== 'rest' && currentStep.reps && (
               <span className="rounded-lg bg-emerald-500/15 px-2 py-0.5 text-xs font-extrabold text-emerald-300">
@@ -717,12 +813,23 @@ export function WorkoutPlayerPage() {
       </section>
 
       {/* Next Up Visual Pill */}
-      {nextExercise && (
+      {nextExercise && nextStep && (
         <div className="flex items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900/80 px-3 py-2">
           <PostureThumbnail exercise={nextExercise} className="w-20 h-14 shrink-0" />
           <div className="min-w-0 flex-1">
-            <div className="text-[10px] font-bold uppercase text-slate-500">NEXT</div>
-            <div className="text-xs font-extrabold text-slate-100 truncate">{nextExercise.name}</div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] font-bold uppercase text-slate-500">NEXT</span>
+              {hasMultiStage && (
+                <span
+                  className={`rounded border px-1.5 py-0.5 text-[9px] font-extrabold leading-none ${STAGE_PILL_STYLE[nextStep.phase]}`}
+                >
+                  {ROUTINE_PHASE_LABELS[nextStep.phase]}
+                </span>
+              )}
+            </div>
+            <div className="text-xs font-extrabold text-slate-100 truncate mt-0.5">
+              {nextExercise.name}
+            </div>
           </div>
           <span className="text-xs font-mono font-bold text-slate-400">
             {nextStep.reps ? `${nextStep.reps}회` : `${nextStep.workSec}s`}
@@ -733,7 +840,7 @@ export function WorkoutPlayerPage() {
       {/* Accidental Stop Confirmation Overlay */}
       {showStopConfirm && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4 pb-8"
           onClick={handleResumeFromStop}
         >
           <div

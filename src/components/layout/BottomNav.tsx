@@ -20,7 +20,7 @@ export function BottomNav({ activeTab, onSelect, hasActiveWorkout }: BottomNavPr
       className="fixed bottom-0 inset-x-0 z-40 border-t border-slate-800/90 bg-slate-950/95 backdrop-blur-lg pb-safe"
       aria-label="하단 내비게이션"
     >
-      <div className="mx-auto max-w-lg grid grid-cols-4 px-2 pt-1.5">
+      <div className="mx-auto max-w-lg grid grid-cols-4 px-2 pt-1.5 pb-1">
         {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
           const isActive = activeTab === id;
           return (

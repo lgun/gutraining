@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Dumbbell, Minus, Plus, User } from 'lucide-react';
 import { EXERCISE_MAP } from '../data/exercises';
 import { useWorkoutStore } from '../store/useWorkoutStore';
+import { useBackHandler } from '../utils/backNavigation';
 import { PostureThumbnail } from '../components/posture/PostureThumbnail';
 
 const KB_WEIGHT_OPTIONS = [8, 12, 16, 20, 24];
@@ -16,6 +17,8 @@ export function OnboardingPage() {
   const [heightCm, setHeightCm] = useState<number>(settings.heightCm);
   const [hasKettlebell, setHasKettlebell] = useState<boolean>(settings.hasKettlebell);
   const [kbWeightKg, setKbWeightKg] = useState<number>(settings.kettlebellWeightKg);
+
+  useBackHandler(step === 2, () => setStep(1));
 
   const delta = Math.round((targetKg - currentKg) * 10) / 10;
   const goalBadge =
@@ -43,7 +46,7 @@ export function OnboardingPage() {
   const bwThumb = EXERCISE_MAP['bw_squat'];
 
   return (
-    <div className="min-h-screen bg-[#090d16] text-slate-100 flex flex-col justify-between px-4 py-8 max-w-lg mx-auto">
+    <div className="min-h-screen bg-[#090d16] text-slate-100 flex flex-col justify-between px-4 pt-6 pb-10 max-w-lg mx-auto">
       <div className="space-y-6">
         {/* Header & 2-Step Progress Bar */}
         <header className="space-y-4">

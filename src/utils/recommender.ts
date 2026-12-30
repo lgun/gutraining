@@ -1,4 +1,9 @@
-import { EXERCISES, EXERCISE_MAP } from '../data/exercises';
+import {
+  COOLDOWN_EXERCISES,
+  EXERCISE_MAP,
+  MAIN_EXERCISES,
+  WARMUP_EXERCISES,
+} from '../data/exercises';
 import type {
   ConditionOption,
   DurationOption,
@@ -6,6 +11,8 @@ import type {
   MuscleFatigueMap,
   MuscleGroup,
   RoutineExerciseItem,
+  RoutinePhase,
+  RoutinePhaseSummary,
   RpeRating,
   WorkoutLog,
   WorkoutRoutine,
@@ -14,6 +21,7 @@ import { MUSCLE_LABELS } from '../types/workout';
 
 export const ALL_MUSCLES: MuscleGroup[] = ['legs', 'glutes', 'back', 'chest', 'shoulders', 'core'];
 const COOLDOWN_HOURS = 48;
+const PHASE_TRANSITION_REST_SEC = 15;
 
 const RPE_FATIGUE_MULTIPLIER: Record<RpeRating, number> = {
   easy: 0.8,
@@ -29,6 +37,7 @@ const DIFFICULTY_FATIGUE_MULTIPLIER: Record<1 | 2 | 3, number> = {
 
 /**
  * 최근 48시간 이내의 운동 기록을 분석해 근육군별 피로도(0~100%)를 계산한다.
+ * (웜업·쿨다운 스트레칭은 회복/가동성 단계이므로 피로도 누적에서 제외)
  */
 export function calculateMuscleFatigue(
   logs: WorkoutLog[],
@@ -50,7 +59,6 @@ export function calculateMuscleFatigue(
     if (Number.isNaN(logMs)) continue;
 
     const hoursAgo = (nowMs - logMs) / (1000 * 60 * 60);
-    // 미래 로그나 48시간이 지난 로그는 쿨다운 완료로 간주
     if (hoursAgo < 0 || hoursAgo >= COOLDOWN_HOURS) continue;
 
     const decay = Math.max(0, 1 - hoursAgo / COOLDOWN_HOURS);
@@ -59,6 +67,7 @@ export function calculateMuscleFatigue(
     for (const completed of log.completedExercises) {
       const exercise = EXERCISE_MAP[completed.exerciseId];
       if (!exercise) continue;
+      if (exercise.phase === 'warmup' || exercise.phase === 'cooldown') continue;
 
       const equipMult = exercise.equipment === 'kettlebell_16kg' ? 1.38 : 1.0;
       const diffMult = DIFFICULTY_FATIGUE_MULTIPLIER[exercise.difficulty];
@@ -146,21 +155,73 @@ export function hasConsecutiveEasySessions(logs: WorkoutLog[]): boolean {
   return sorted[0].rpe === 'easy' && sorted[1].rpe === 'easy';
 }
 
+export function computePhaseSummary(
+  warmupItems: RoutineExerciseItem[] | undefined,
+  mainItems: RoutineExerciseItem[],
+  rounds: number,
+  roundRestSec: number,
+  cooldownItems: RoutineExerciseItem[] | undefined,
+): RoutinePhaseSummary {
+  const wu = warmupItems ?? [];
+  const cd = cooldownItems ?? [];
+
+  let warmupSec = 0;
+  wu.forEach((item, idx) => {
+    const isLast = idx === wu.length - 1;
+    warmupSec += item.sets * item.workSec + (isLast ? PHASE_TRANSITION_REST_SEC : item.sets * item.restSec);
+  });
+
+  let mainSec = 0;
+  for (let r = 0; r < rounds; r++) {
+    mainItems.forEach((item, idx) => {
+      for (let s = 0; s < item.sets; s++) {
+        const isLastOfRound = idx === mainItems.length - 1 && s === item.sets - 1;
+        const isVeryLastMain = isLastOfRound && r === rounds - 1;
+        const restAfter = isVeryLastMain
+          ? cd.length > 0
+            ? PHASE_TRANSITION_REST_SEC
+            : 0
+          : isLastOfRound
+            ? roundRestSec
+            : item.restSec;
+        mainSec += item.workSec + restAfter;
+      }
+    });
+  }
+
+  let cooldownSec = 0;
+  cd.forEach((item, idx) => {
+    const isLast = idx === cd.length - 1;
+    cooldownSec += item.sets * item.workSec + (isLast ? 0 : item.sets * item.restSec);
+  });
+
+  return {
+    warmupSec,
+    mainSec,
+    cooldownSec,
+    warmupMin: wu.length > 0 ? Math.max(1, Math.round(warmupSec / 60)) : 0,
+    mainMin: Math.max(1, Math.round(mainSec / 60)),
+    cooldownMin: cd.length > 0 ? Math.max(1, Math.round(cooldownSec / 60)) : 0,
+  };
+}
+
 export function estimateRoutineMinutes(
   items: RoutineExerciseItem[],
   rounds: number,
   roundRestSec: number,
+  warmupItems?: RoutineExerciseItem[],
+  cooldownItems?: RoutineExerciseItem[],
 ): number {
-  let singleRoundSec = 0;
-  for (const item of items) {
-    singleRoundSec += item.sets * (item.workSec + item.restSec);
-  }
-  const totalSec = singleRoundSec * rounds + Math.max(0, rounds - 1) * roundRestSec;
+  const summary = computePhaseSummary(warmupItems, items, rounds, roundRestSec, cooldownItems);
+  const totalSec = summary.warmupSec + summary.mainSec + summary.cooldownSec;
   return Math.max(1, Math.round(totalSec / 60));
 }
 
 export interface FlattenedStep {
   stepIndex: number;
+  phase: RoutinePhase;
+  phaseStepIndex: number;
+  phaseTotalSteps: number;
   exerciseId: string;
   round: number;
   totalRounds: number;
@@ -173,28 +234,64 @@ export interface FlattenedStep {
 }
 
 /**
- * 루틴을 플레이어가 순차 실행할 수 있는 평탄화된 스텝 배열로 변환한다.
+ * 3단계 코스(웜업 → 본 운동 → 스트레칭)를 플레이어가 순차 실행할 수 있는 평탄화된 스텝 배열로 변환한다.
  */
 export function flattenRoutineToSteps(routine: WorkoutRoutine): FlattenedStep[] {
   const steps: FlattenedStep[] = [];
   let idx = 0;
 
+  const warmupItems = routine.warmupItems ?? [];
+  const cooldownItems = routine.cooldownItems ?? [];
+
+  // Stage 1: Warmup (1회 순차)
+  const warmupTotal = warmupItems.reduce((sum, it) => sum + it.sets, 0);
+  let wuCursor = 0;
+  for (let i = 0; i < warmupItems.length; i++) {
+    const item = warmupItems[i];
+    for (let s = 1; s <= item.sets; s++) {
+      const isLastWarmup = i === warmupItems.length - 1 && s === item.sets;
+      steps.push({
+        stepIndex: idx++,
+        phase: 'warmup',
+        phaseStepIndex: wuCursor++,
+        phaseTotalSteps: warmupTotal,
+        exerciseId: item.exerciseId,
+        round: 1,
+        totalRounds: 1,
+        setNumber: s,
+        totalSets: item.sets,
+        workSec: item.workSec,
+        restSec: isLastWarmup ? PHASE_TRANSITION_REST_SEC : item.restSec,
+        reps: item.reps,
+      });
+    }
+  }
+
+  // Stage 2: Main Workout (rounds회 순환)
+  const mainTotal =
+    routine.rounds * routine.items.reduce((sum, it) => sum + it.sets, 0);
+  let mainCursor = 0;
   for (let round = 1; round <= routine.rounds; round++) {
     for (let itemIdx = 0; itemIdx < routine.items.length; itemIdx++) {
       const item = routine.items[itemIdx];
       for (let setNum = 1; setNum <= item.sets; setNum++) {
         const isLastStepOfRound =
           itemIdx === routine.items.length - 1 && setNum === item.sets;
-        const isVeryLastStep = isLastStepOfRound && round === routine.rounds;
+        const isVeryLastMainStep = isLastStepOfRound && round === routine.rounds;
 
-        const restAfter = isVeryLastStep
-          ? 0
+        const restAfter = isVeryLastMainStep
+          ? cooldownItems.length > 0
+            ? PHASE_TRANSITION_REST_SEC
+            : 0
           : isLastStepOfRound
             ? routine.roundRestSec
             : item.restSec;
 
         steps.push({
           stepIndex: idx++,
+          phase: 'main',
+          phaseStepIndex: mainCursor++,
+          phaseTotalSteps: mainTotal,
           exerciseId: item.exerciseId,
           round,
           totalRounds: routine.rounds,
@@ -206,6 +303,30 @@ export function flattenRoutineToSteps(routine: WorkoutRoutine): FlattenedStep[] 
           progressionNote: item.progressionNote,
         });
       }
+    }
+  }
+
+  // Stage 3: Cooldown Stretching (1회 순차)
+  const cooldownTotal = cooldownItems.reduce((sum, it) => sum + it.sets, 0);
+  let cdCursor = 0;
+  for (let i = 0; i < cooldownItems.length; i++) {
+    const item = cooldownItems[i];
+    for (let s = 1; s <= item.sets; s++) {
+      const isVeryLast = i === cooldownItems.length - 1 && s === item.sets;
+      steps.push({
+        stepIndex: idx++,
+        phase: 'cooldown',
+        phaseStepIndex: cdCursor++,
+        phaseTotalSteps: cooldownTotal,
+        exerciseId: item.exerciseId,
+        round: 1,
+        totalRounds: 1,
+        setNumber: s,
+        totalSets: item.sets,
+        workSec: item.workSec,
+        restSec: isVeryLast ? 0 : item.restSec,
+        reps: item.reps,
+      });
     }
   }
 
@@ -239,12 +360,161 @@ function buildItemWithOverload(
     restSec,
     reps,
     sets,
+    phase: 'main',
     progressionNote: overload.note,
   };
 }
 
+type SplitFocus =
+  | 'upper_core_recovery'
+  | 'lower_core_split'
+  | 'core_gentle'
+  | 'full_body_fatburn';
+
+function buildWarmupItems(
+  durationMinutes: DurationOption,
+  focus: SplitFocus,
+): RoutineExerciseItem[] {
+  const orderedIds =
+    focus === 'upper_core_recovery'
+      ? ['wu_arm_circles', 'wu_cat_cow', 'wu_hip_hinge_reach', 'wu_dynamic_march']
+      : focus === 'lower_core_split'
+        ? ['wu_hip_hinge_reach', 'wu_dynamic_march', 'wu_cat_cow', 'wu_arm_circles']
+        : ['wu_cat_cow', 'wu_arm_circles', 'wu_hip_hinge_reach', 'wu_dynamic_march'];
+
+  const count = durationMinutes === 10 ? 3 : 4;
+  const workSec = durationMinutes === 10 ? 30 : durationMinutes === 20 ? 35 : 45;
+  const restSec = 10;
+
+  return orderedIds
+    .slice(0, count)
+    .map((id) => EXERCISE_MAP[id] ?? WARMUP_EXERCISES[0])
+    .filter((ex): ex is Exercise => Boolean(ex))
+    .map((ex) => ({
+      exerciseId: ex.id,
+      workSec,
+      restSec,
+      reps: null,
+      sets: 1,
+      phase: 'warmup',
+    }));
+}
+
+function buildCooldownItems(
+  durationMinutes: DurationOption,
+  focus: SplitFocus,
+): RoutineExerciseItem[] {
+  const orderedIds =
+    focus === 'upper_core_recovery'
+      ? ['cd_child_pose', 'cd_chest_opener', 'cd_knee_to_chest', 'cd_hamstring_stretch']
+      : focus === 'lower_core_split'
+        ? ['cd_hamstring_stretch', 'cd_knee_to_chest', 'cd_child_pose', 'cd_chest_opener']
+        : ['cd_child_pose', 'cd_hamstring_stretch', 'cd_knee_to_chest', 'cd_chest_opener'];
+
+  const count = durationMinutes === 10 ? 3 : 4;
+  const workSec = durationMinutes === 10 ? 35 : durationMinutes === 20 ? 40 : 50;
+  const restSec = durationMinutes === 30 ? 10 : 5;
+
+  return orderedIds
+    .slice(0, count)
+    .map((id) => EXERCISE_MAP[id] ?? COOLDOWN_EXERCISES[0])
+    .filter((ex): ex is Exercise => Boolean(ex))
+    .map((ex) => ({
+      exerciseId: ex.id,
+      workSec,
+      restSec,
+      reps: null,
+      sets: 1,
+      phase: 'cooldown',
+    }));
+}
+
 /**
- * 고정 프리셋 루틴 2종 (보유 장비 여부에 따라 케틀벨 / 맨몸 서킷 자동 구성)
+ * 선택한 목표 시간(10분/20분/30분)에 정확히 맞도록 본 운동의 세트 시간·휴식·라운드 휴식을 자동 보정한다.
+ */
+function calibrateCourseDuration(
+  warmupItems: RoutineExerciseItem[],
+  mainItems: RoutineExerciseItem[],
+  rounds: number,
+  roundRestSec: number,
+  cooldownItems: RoutineExerciseItem[],
+  targetTotalSec: number,
+): { items: RoutineExerciseItem[]; roundRestSec: number; summary: RoutinePhaseSummary } {
+  const items = mainItems.map((it) => ({ ...it }));
+  let adjRoundRest = roundRestSec;
+
+  const getTotal = () => {
+    const s = computePhaseSummary(warmupItems, items, rounds, adjRoundRest, cooldownItems);
+    return { s, total: s.warmupSec + s.mainSec + s.cooldownSec };
+  };
+
+  for (let pass = 0; pass < 16; pass++) {
+    const { total } = getTotal();
+    const diff = targetTotalSec - total;
+    if (Math.abs(diff) <= 18) break;
+
+    if (diff > 0) {
+      // 시간이 부족하면 본 운동 작업 시간(최대 55초) → 세트 휴식(최대 25초) → 라운드 휴식(최대 60초) 순으로 확장
+      let changed = false;
+      for (const it of items) {
+        if (getTotal().total >= targetTotalSec - 12) break;
+        if (it.workSec < 55) {
+          it.workSec = Math.min(55, it.workSec + 5);
+          changed = true;
+        }
+      }
+      if (getTotal().total < targetTotalSec - 15) {
+        for (const it of items) {
+          if (getTotal().total >= targetTotalSec - 12) break;
+          if (it.restSec < 25) {
+            it.restSec = Math.min(25, it.restSec + 5);
+            changed = true;
+          }
+        }
+      }
+      if (getTotal().total < targetTotalSec - 15 && rounds > 1 && adjRoundRest < 60) {
+        adjRoundRest = Math.min(60, adjRoundRest + 5);
+        changed = true;
+      }
+      if (!changed) break;
+    } else {
+      // 시간이 넘치면 라운드 휴식(최소 20초) → 세트 휴식(최소 10초) → 작업 시간(최소 30초) 순으로 조절
+      let changed = false;
+      if (rounds > 1 && adjRoundRest > 20) {
+        adjRoundRest = Math.max(20, adjRoundRest - 5);
+        changed = true;
+      }
+      if (getTotal().total > targetTotalSec + 15) {
+        for (const it of items) {
+          if (getTotal().total <= targetTotalSec + 12) break;
+          if (it.restSec > 10) {
+            it.restSec = Math.max(10, it.restSec - 5);
+            changed = true;
+          }
+        }
+      }
+      if (getTotal().total > targetTotalSec + 15) {
+        for (const it of items) {
+          if (getTotal().total <= targetTotalSec + 12) break;
+          if (it.workSec > 30) {
+            it.workSec = Math.max(30, it.workSec - 5);
+            changed = true;
+          }
+        }
+      }
+      if (!changed) break;
+    }
+  }
+
+  return {
+    items,
+    roundRestSec: adjRoundRest,
+    summary: computePhaseSummary(warmupItems, items, rounds, adjRoundRest, cooldownItems),
+  };
+}
+
+/**
+ * 고정 프리셋 루틴 2종 (보유 장비 여부에 따라 케틀벨 / 맨몸 서킷 + 웜업·스트레칭 자동 구성, 플랭크 × 10 단독 유지)
  */
 export function getPresetRoutines(
   logs: WorkoutLog[] = [],
@@ -255,23 +525,41 @@ export function getPresetRoutines(
     ? ['kb_goblet_squat', 'kb_two_hand_swing', 'kb_rdl', 'kb_one_arm_row', 'bw_plank']
     : ['bw_squat', 'bw_reverse_lunge', 'bw_pushup', 'bw_superman_ytw', 'bw_plank'];
 
-  const circuitItems = mainCircuitIds
+  const rawCircuitItems = mainCircuitIds
     .map((id) => EXERCISE_MAP[id])
     .filter((ex): ex is Exercise => Boolean(ex))
     .map((ex) => buildItemWithOverload(ex, logs, 0, 1));
 
+  const circuitWarmup = buildWarmupItems(20, 'full_body_fatburn');
+  const circuitCooldown = buildCooldownItems(20, 'full_body_fatburn');
+  const calibratedCircuit = calibrateCourseDuration(
+    circuitWarmup,
+    rawCircuitItems,
+    3,
+    45,
+    circuitCooldown,
+    20 * 60,
+  );
+  const circuitTotalSec =
+    calibratedCircuit.summary.warmupSec +
+    calibratedCircuit.summary.mainSec +
+    calibratedCircuit.summary.cooldownSec;
+
   const mainCircuitRoutine: WorkoutRoutine = {
     id: hasKettlebell ? 'preset_kb_standard_circuit' : 'preset_bw_standard_circuit',
     title: hasKettlebell ? `${kettlebellWeightKg}kg 서킷 + 플랭크` : '맨몸 서킷 + 플랭크',
-    subtitle: '3라운드 · 5종목',
-    reason: '전신 · 코어 균형',
+    subtitle: '20분 · 3단계 풀코스',
+    reason: '웜업 · 전신 서킷 · 스트레칭',
     isPreset: true,
     durationMinutes: 20,
     rounds: 3,
-    roundRestSec: 45,
-    items: circuitItems,
-    estimatedMinutes: estimateRoutineMinutes(circuitItems, 3, 45),
-    targetMuscles: collectTargetMuscles(circuitItems),
+    roundRestSec: calibratedCircuit.roundRestSec,
+    warmupItems: circuitWarmup,
+    items: calibratedCircuit.items,
+    cooldownItems: circuitCooldown,
+    phaseSummary: calibratedCircuit.summary,
+    estimatedMinutes: Math.max(1, Math.round(circuitTotalSec / 60)),
+    targetMuscles: collectTargetMuscles(calibratedCircuit.items),
   };
 
   const plankEx = EXERCISE_MAP['bw_plank'];
@@ -282,8 +570,11 @@ export function getPresetRoutines(
     restSec: Math.max(8, 10 + (plankOverload.restSecDelta < 0 ? -2 : 0)),
     reps: null,
     sets: 10,
+    phase: 'main',
     progressionNote: plankOverload.note,
   };
+
+  const plankSummary = computePhaseSummary(undefined, [plankItem], 1, 0, undefined);
 
   const plankSoloRoutine: WorkoutRoutine = {
     id: 'preset_plank_10x',
@@ -295,6 +586,7 @@ export function getPresetRoutines(
     rounds: 1,
     roundRestSec: 0,
     items: [plankItem],
+    phaseSummary: plankSummary,
     estimatedMinutes: estimateRoutineMinutes([plankItem], 1, 0),
     targetMuscles: ['core'],
   };
@@ -303,7 +595,8 @@ export function getPresetRoutines(
 }
 
 /**
- * 부위별 피로도 + 2-Tap 컨디션 체크 + 보유 장비 + 점진적 과부하 기반 스마트 루틴 추천 엔진
+ * 부위별 피로도 + 2-Tap 컨디션 체크 + 보유 장비 + 점진적 과부하 기반
+ * 3단계 자동 코스 (웜업 → 본 운동 → 스트레칭) 스마트 추천 엔진
  */
 export function generateSmartRoutine(params: {
   durationMinutes: DurationOption;
@@ -326,7 +619,7 @@ export function generateSmartRoutine(params: {
   } = params;
   const fatigue = calculateMuscleFatigue(logs, now);
 
-  // 최근 7일(168시간) 내 수행한 종목 다양성 순환 페널티 계산 (매 세션 동일 종목 반복 방지)
+  // 최근 7일(168시간) 내 수행한 본 운동 종목 다양성 순환 페널티 계산
   const recencyPenalty = new Map<string, number>();
   const nowMs = now.getTime();
   const recent7dLogs = [...logs]
@@ -346,16 +639,15 @@ export function generateSmartRoutine(params: {
     }
   });
 
-  // 보유 장비 필터: 케틀벨이 없으면 맨몸 운동만 후보군에 포함
+  // 본 운동 후보군 (웜업/스트레칭 제외 + 보유 장비 필터)
   const availableExercises = hasKettlebell
-    ? EXERCISES
-    : EXERCISES.filter((ex) => ex.equipment === 'bodyweight');
+    ? MAIN_EXERCISES
+    : MAIN_EXERCISES.filter((ex) => ex.equipment === 'bodyweight');
 
   const lowerFatigue = Math.max(fatigue.legs, fatigue.glutes);
   const upperFatigue = Math.max(fatigue.chest, fatigue.shoulders, fatigue.back);
   const coreFatigue = fatigue.core;
 
-  type SplitFocus = 'upper_core_recovery' | 'lower_core_split' | 'core_gentle' | 'full_body_fatburn';
   let focus: SplitFocus;
   let title: string;
   let subtitle: string;
@@ -364,12 +656,12 @@ export function generateSmartRoutine(params: {
   if (condition === 'tired') {
     focus = lowerFatigue >= 45 ? 'upper_core_recovery' : 'core_gentle';
     title = focus === 'upper_core_recovery' ? '상체 · 코어 리커버리' : '코어 · 컨디셔닝';
-    subtitle = `${durationMinutes}분 · 가벼운 강도`;
+    subtitle = `${durationMinutes}분 · 3단계 풀코스`;
     reason = lowerFatigue >= 45 ? `하체 회복 (${lowerFatigue}%)` : '컨디션 회복 중심';
   } else if (lowerFatigue >= 45 && lowerFatigue >= upperFatigue + 10) {
     focus = 'upper_core_recovery';
     title = '상체 · 코어 분할';
-    subtitle = `${durationMinutes}분 · 하체 회복`;
+    subtitle = `${durationMinutes}분 · 3단계 풀코스`;
     const fatiguedLabels = (['legs', 'glutes', 'back'] as MuscleGroup[])
       .filter((m) => fatigue[m] >= 40)
       .map((m) => `${MUSCLE_LABELS[m]} ${fatigue[m]}%`)
@@ -381,7 +673,7 @@ export function generateSmartRoutine(params: {
       condition === 'good' && hasKettlebell
         ? `${kettlebellWeightKg}kg 하체 · 둔근`
         : '하체 · 코어 분할';
-    subtitle = `${durationMinutes}분 · 상체 회복`;
+    subtitle = `${durationMinutes}분 · 3단계 풀코스`;
     reason = `상체 회복 중 (${upperFatigue}%) → 하체·둔근 집중`;
   } else {
     focus = 'full_body_fatburn';
@@ -393,14 +685,14 @@ export function generateSmartRoutine(params: {
         : hasKettlebell
           ? '전신 밸런스 서킷'
           : '맨몸 전신 서킷';
-    subtitle = `${durationMinutes}분`;
+    subtitle = `${durationMinutes}분 · 3단계 풀코스`;
     reason = coreFatigue >= 55 ? `코어 회복 중 (${coreFatigue}%) → 대근육 중심` : '전 부위 컨디션 최적';
   }
 
   const exerciseCount = durationMinutes === 10 ? 3 : durationMinutes === 20 ? 5 : 6;
   let rounds = durationMinutes === 10 ? 2 : durationMinutes === 20 ? 3 : 4;
   let roundRestSec = durationMinutes === 10 ? 25 : durationMinutes === 20 ? 40 : 45;
-  let restOffset = durationMinutes === 10 ? -5 : 0;
+  const restOffset = durationMinutes === 10 ? 0 : 0;
 
   const globalEasyBoost = hasConsecutiveEasySessions(logs) && condition !== 'tired';
   if (globalEasyBoost) {
@@ -412,7 +704,6 @@ export function generateSmartRoutine(params: {
   const scored = availableExercises.map((ex) => {
     let score = 100;
 
-    // 1) 컨디션 기반 장비 적합성
     if (condition === 'tired') {
       if (ex.equipment === 'kettlebell_16kg') score -= 120;
       if (ex.difficulty === 3) score -= 25;
@@ -421,22 +712,18 @@ export function generateSmartRoutine(params: {
       if (ex.equipment === 'kettlebell_16kg') score += 35;
       if (ex.difficulty >= 2) score += 10;
     } else {
-      // normal: 케틀벨 + 맨몸 혼합
       if (ex.equipment === 'kettlebell_16kg') score += 10;
     }
 
-    // 2) 분할 포커스 적합성
     if (focus === 'upper_core_recovery') {
       if (ex.category === 'upper' || ex.category === 'core') {
         score += 45;
       } else {
         score -= 70;
       }
-      // 하체 피로도가 높을 때 상체 무소음 맨몸 + 코어 최우선
       if (ex.equipment === 'bodyweight' && (ex.category === 'upper' || ex.category === 'core')) {
         score += 25;
       }
-      // 등 피로도도 높다면 16kg 로우보다 푸시업/Y-T-W/데드버그/플랭크 우대
       if (fatigue.back >= 40 && ex.id === 'kb_one_arm_row') {
         score -= 40;
       }
@@ -452,18 +739,15 @@ export function generateSmartRoutine(params: {
       if (ex.category === 'core') score += 40;
       else if (ex.difficulty === 1) score += 25;
     } else {
-      // full_body_fatburn
       if (ex.category === 'full_body' || ex.category === 'lower') score += 20;
       if (ex.category === 'upper' || ex.category === 'core') score += 12;
     }
 
-    // 3) 근육군 피로도 페널티 (48시간 쿨다운 반영)
     const primaryAvgFatigue =
       ex.primaryMuscles.reduce((sum, m) => sum + fatigue[m], 0) /
       Math.max(1, ex.primaryMuscles.length);
     score -= primaryAvgFatigue * 0.9;
 
-    // 4) 특정 대표 동작 가산점 (가독성과 루틴 완성도 향상)
     if (
       focus === 'upper_core_recovery' &&
       [
@@ -480,23 +764,20 @@ export function generateSmartRoutine(params: {
       score += 18;
     }
 
-    // 5) 최근 7일 수행 종목 순환 페널티 (피로가 풀려도 매번 같은 조합만 나오지 않게 순환)
     score -= recencyPenalty.get(ex.id) ?? 0;
 
-    // 6) 사용자 '다른 조합' 셔플 요청 시 결정론적 가중치 순환
     if (variantIndex > 0) {
       let hash = 0;
       for (let i = 0; i < ex.id.length; i++) {
         hash = (hash * 31 + ex.id.charCodeAt(i)) % 997;
       }
-      const jitter = ((hash + variantIndex * 73) % 41) - 20; // -20 .. +20
+      const jitter = ((hash + variantIndex * 73) % 41) - 20;
       score += jitter;
     }
 
     return { exercise: ex, score };
   }).sort((a, b) => b.score - a.score);
 
-  // 다양성 보장을 위해 카테고리 균형을 맞추며 선택
   const picked: Exercise[] = [];
   const pickedIds = new Set<string>();
 
@@ -509,7 +790,6 @@ export function generateSmartRoutine(params: {
   };
 
   if (focus === 'upper_core_recovery') {
-    // 상체(가슴/어깨 + 등) + 코어 균형 확보
     tryPick((ex) => ex.category === 'upper' && ex.equipment === 'bodyweight' && ex.targetMuscles.includes('chest'));
     tryPick((ex) => ex.category === 'upper' && ex.equipment === 'bodyweight' && ex.targetMuscles.includes('back'));
     tryPick((ex) => ex.category === 'core' && ex.equipment === 'bodyweight');
@@ -521,21 +801,18 @@ export function generateSmartRoutine(params: {
     }
   } else if (focus === 'full_body_fatburn') {
     if (condition === 'good' && hasKettlebell) {
-      // 케틀벨 메인 최소 3개 포함
       tryPick((ex) => ex.equipment === 'kettlebell_16kg' && ex.category === 'lower');
       tryPick((ex) => ex.equipment === 'kettlebell_16kg' && ex.category === 'full_body');
       tryPick((ex) => ex.equipment === 'kettlebell_16kg' && ex.category === 'upper');
       if (exerciseCount >= 4) tryPick((ex) => ex.category === 'core');
       if (exerciseCount >= 5) tryPick((ex) => ex.equipment === 'kettlebell_16kg' || ex.category === 'upper');
     } else if (!hasKettlebell) {
-      // 케틀벨 없음: 하체 + 상체(밀기/당기기) + 코어 균형 맨몸 서킷
       tryPick((ex) => ex.category === 'lower' && ex.difficulty >= (condition === 'good' ? 2 : 1));
       tryPick((ex) => ex.category === 'upper' && ex.targetMuscles.includes('chest'));
       tryPick((ex) => ex.category === 'upper' && ex.targetMuscles.includes('back'));
       if (exerciseCount >= 4) tryPick((ex) => ex.category === 'core');
       if (exerciseCount >= 5) tryPick((ex) => ex.category === 'lower');
     } else {
-      // normal: 케틀벨과 맨몸 혼합
       tryPick((ex) => ex.equipment === 'kettlebell_16kg');
       tryPick((ex) => ex.equipment === 'bodyweight' && ex.category === 'upper');
       tryPick((ex) => ex.equipment === 'kettlebell_16kg' && ex.category !== picked[0]?.category);
@@ -549,13 +826,11 @@ export function generateSmartRoutine(params: {
     tryPick((ex) => ex.category === 'lower' && ex.equipment === 'bodyweight');
     tryPick((ex) => ex.category === 'core');
   } else {
-    // core_gentle
     tryPick((ex) => ex.id === 'bw_deadbug' || ex.category === 'core');
     tryPick((ex) => ex.id === 'bw_glute_bridge' || ex.category === 'lower');
     tryPick((ex) => ex.id === 'bw_superman_ytw' || ex.category === 'upper');
   }
 
-  // 남은 슬롯을 최고 점수 순으로 채움 (tired 컨디션은 절대 16kg 케틀벨 미포함)
   for (const entry of scored) {
     if (picked.length >= exerciseCount) break;
     if (pickedIds.has(entry.exercise.id)) continue;
@@ -564,13 +839,27 @@ export function generateSmartRoutine(params: {
     pickedIds.add(entry.exercise.id);
   }
 
-  // 코어/홀드 동작을 루틴 후반부에 배치하여 자연스러운 흐름 구성
   picked.sort((a, b) => {
     const order = (ex: Exercise) => (ex.category === 'core' ? 2 : ex.equipment === 'kettlebell_16kg' ? 0 : 1);
     return order(a) - order(b);
   });
 
-  const items = picked.map((ex) => buildItemWithOverload(ex, logs, restOffset, 1));
+  const rawMainItems = picked.map((ex) => buildItemWithOverload(ex, logs, restOffset, 1));
+  const warmupItems = buildWarmupItems(durationMinutes, focus);
+  const cooldownItems = buildCooldownItems(durationMinutes, focus);
+
+  // 선택한 시간(10분/20분/30분)을 3단계 전체 합계가 정확히 채우도록 자동 보정
+  const targetSec = durationMinutes * 60;
+  const calibrated = calibrateCourseDuration(
+    warmupItems,
+    rawMainItems,
+    rounds,
+    roundRestSec,
+    cooldownItems,
+    targetSec,
+  );
+  const totalSec =
+    calibrated.summary.warmupSec + calibrated.summary.mainSec + calibrated.summary.cooldownSec;
 
   return {
     id: `smart_${focus}_${durationMinutes}_${condition}_${hasKettlebell ? `kb${kettlebellWeightKg}` : 'bw'}_v${variantIndex}`,
@@ -580,9 +869,12 @@ export function generateSmartRoutine(params: {
     durationMinutes,
     condition,
     rounds,
-    roundRestSec,
-    items,
-    estimatedMinutes: estimateRoutineMinutes(items, rounds, roundRestSec),
-    targetMuscles: collectTargetMuscles(items),
+    roundRestSec: calibrated.roundRestSec,
+    warmupItems,
+    items: calibrated.items,
+    cooldownItems,
+    phaseSummary: calibrated.summary,
+    estimatedMinutes: Math.max(1, Math.round(totalSec / 60)),
+    targetMuscles: collectTargetMuscles(calibrated.items),
   };
 }

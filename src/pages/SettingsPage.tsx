@@ -73,7 +73,7 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="space-y-4 pb-24">
+    <div className="space-y-4 pb-32">
       <header className="pt-1">
         <h1 className="text-xl font-black text-white">설정</h1>
       </header>

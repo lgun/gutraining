@@ -2,7 +2,9 @@ export type EquipmentType = 'kettlebell_16kg' | 'bodyweight';
 
 export type MuscleGroup = 'legs' | 'glutes' | 'back' | 'chest' | 'shoulders' | 'core';
 
-export type ExerciseCategory = 'lower' | 'upper' | 'core' | 'full_body';
+export type ExerciseCategory = 'lower' | 'upper' | 'core' | 'full_body' | 'warmup' | 'cooldown';
+
+export type RoutinePhase = 'warmup' | 'main' | 'cooldown';
 
 export type Difficulty = 1 | 2 | 3;
 
@@ -31,7 +33,15 @@ export type PoseArchetype =
   | 'side_plank'
   | 'single_leg_glute_bridge'
   | 'sumo_squat'
-  | 'inchworm';
+  | 'inchworm'
+  | 'cat_cow'
+  | 'arm_circles'
+  | 'hip_hinge_reach'
+  | 'dynamic_march'
+  | 'child_pose'
+  | 'hamstring_stretch'
+  | 'knee_to_chest'
+  | 'chest_opener';
 
 export interface PostureGuide {
   setup: string[];
@@ -53,6 +63,8 @@ export interface Exercise {
   englishName: string;
   equipment: EquipmentType;
   category: ExerciseCategory;
+  /** 운동 단계 (기본값 'main', 웜업/스트레칭 구분) */
+  phase?: RoutinePhase;
   targetMuscles: MuscleGroup[];
   primaryMuscles: MuscleGroup[];
   difficulty: Difficulty;
@@ -80,7 +92,17 @@ export interface RoutineExerciseItem {
   restSec: number;
   reps: number | null;
   sets: number;
+  phase?: RoutinePhase;
   progressionNote?: string;
+}
+
+export interface RoutinePhaseSummary {
+  warmupSec: number;
+  mainSec: number;
+  cooldownSec: number;
+  warmupMin: number;
+  mainMin: number;
+  cooldownMin: number;
 }
 
 export interface WorkoutRoutine {
@@ -93,7 +115,13 @@ export interface WorkoutRoutine {
   condition?: ConditionOption;
   rounds: number;
   roundRestSec: number;
+  /** 1단계 웜업 동작 (1회 순차 진행) */
+  warmupItems?: RoutineExerciseItem[];
+  /** 2단계 본 운동 동작 (rounds회 순환 진행) */
   items: RoutineExerciseItem[];
+  /** 3단계 마무리 스트레칭 동작 (1회 순차 진행) */
+  cooldownItems?: RoutineExerciseItem[];
+  phaseSummary?: RoutinePhaseSummary;
   estimatedMinutes: number;
   targetMuscles: MuscleGroup[];
 }
@@ -161,6 +189,12 @@ export const MUSCLE_LABELS: Record<MuscleGroup, string> = {
 export const EQUIPMENT_LABELS: Record<EquipmentType, string> = {
   kettlebell_16kg: '케틀벨',
   bodyweight: '맨몸',
+};
+
+export const ROUTINE_PHASE_LABELS: Record<RoutinePhase, string> = {
+  warmup: '웜업',
+  main: '본 운동',
+  cooldown: '스트레칭',
 };
 
 export const CONDITION_LABELS: Record<ConditionOption, { label: string; desc: string }> = {

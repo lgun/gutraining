@@ -272,4 +272,42 @@ describe('Smart Recommendation Engine', () => {
     expect(shuffled.items.map((i) => i.exerciseId)).not.toEqual(firstIds);
     expect(shuffled.items.every((i) => EXERCISE_MAP[i.exerciseId].equipment === 'bodyweight')).toBe(true);
   });
+
+  it('builds complete 3-stage courses (warmup -> main -> cooldown) matching exact selected 10/20/30 min duration', () => {
+    for (const durationMinutes of [10, 20, 30] as const) {
+      for (const condition of ['good', 'normal', 'tired'] as const) {
+        for (const hasKettlebell of [true, false]) {
+          const routine = generateSmartRoutine({
+            durationMinutes,
+            condition,
+            logs: [],
+            hasKettlebell,
+            now: BASE_NOW,
+          });
+
+          // 3단계 모두 포함 확인
+          expect(routine.warmupItems?.length).toBeGreaterThanOrEqual(3);
+          expect(routine.items.length).toBeGreaterThanOrEqual(3);
+          expect(routine.cooldownItems?.length).toBeGreaterThanOrEqual(3);
+          expect(routine.phaseSummary).toBeDefined();
+
+          // 평탄화 순서 검증: warmup -> main -> cooldown
+          const steps = flattenRoutineToSteps(routine);
+          const phases = steps.map((s) => s.phase);
+          const firstMainIdx = phases.indexOf('main');
+          const firstCoolIdx = phases.indexOf('cooldown');
+          expect(firstMainIdx).toBeGreaterThan(0);
+          expect(firstCoolIdx).toBeGreaterThan(firstMainIdx);
+          expect(phases.slice(0, firstMainIdx).every((p) => p === 'warmup')).toBe(true);
+          expect(phases.slice(firstMainIdx, firstCoolIdx).every((p) => p === 'main')).toBe(true);
+          expect(phases.slice(firstCoolIdx).every((p) => p === 'cooldown')).toBe(true);
+
+          // 실제 플레이어 전체 수행 시간이 선택한 시간(10/20/30분)과 정확히 일치 (±1분 이내)
+          const totalSec = steps.reduce((sum, s) => sum + s.workSec + s.restSec, 0);
+          expect(Math.round(totalSec / 60)).toBe(durationMinutes);
+          expect(routine.estimatedMinutes).toBe(durationMinutes);
+        }
+      }
+    }
+  });
 });

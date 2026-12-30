@@ -15,6 +15,8 @@ import { ALL_MUSCLES } from '../utils/recommender';
 
 type GuideStepTab = 'setup' | 'steps' | 'tips';
 
+type LabFilter = 'all' | EquipmentType | 'mobility';
+
 export function PostureLabPage() {
   const {
     startRoutine,
@@ -23,7 +25,7 @@ export function PostureLabPage() {
     settings,
   } = useWorkoutStore();
 
-  const [equipmentFilter, setEquipmentFilter] = useState<'all' | EquipmentType>(() =>
+  const [equipmentFilter, setEquipmentFilter] = useState<LabFilter>(() =>
     settings.hasKettlebell ? 'all' : 'bodyweight',
   );
   const [muscleFilter, setMuscleFilter] = useState<'all' | MuscleGroup>('all');
@@ -33,7 +35,12 @@ export function PostureLabPage() {
   useEffect(() => {
     const target = EXERCISES.find((e) => e.id === selectedLabExerciseId);
     if (!target) return;
-    if (equipmentFilter !== 'all' && target.equipment !== equipmentFilter) {
+    const isMobility = target.phase === 'warmup' || target.phase === 'cooldown';
+    if (isMobility && equipmentFilter !== 'mobility' && equipmentFilter !== 'all') {
+      setEquipmentFilter('mobility');
+    } else if (!isMobility && equipmentFilter === 'mobility') {
+      setEquipmentFilter('all');
+    } else if (!isMobility && equipmentFilter !== 'all' && target.equipment !== equipmentFilter) {
       setEquipmentFilter('all');
     }
     if (muscleFilter !== 'all' && !target.targetMuscles.includes(muscleFilter)) {
@@ -44,7 +51,14 @@ export function PostureLabPage() {
 
   const filtered = useMemo(() => {
     return EXERCISES.filter((ex) => {
-      if (equipmentFilter !== 'all' && ex.equipment !== equipmentFilter) return false;
+      const isMobility = ex.phase === 'warmup' || ex.phase === 'cooldown';
+      if (equipmentFilter === 'mobility') {
+        if (!isMobility) return false;
+      } else if (equipmentFilter === 'kettlebell_16kg') {
+        if (ex.equipment !== 'kettlebell_16kg') return false;
+      } else if (equipmentFilter === 'bodyweight') {
+        if (ex.equipment !== 'bodyweight' || isMobility) return false;
+      }
       if (muscleFilter !== 'all' && !ex.targetMuscles.includes(muscleFilter)) return false;
       return true;
     });
@@ -90,10 +104,10 @@ export function PostureLabPage() {
   const keywords = selectedExercise.postureGuide.oneLineSummary.split('·').map((s) => s.trim());
 
   return (
-    <div className="space-y-4 pb-24">
+    <div className="space-y-4 pb-32">
       {/* Compact Header & Equipment Segmented Toggle */}
-      <header className="flex items-center justify-between pt-1">
-        <h1 className="text-xl font-black text-white">동작</h1>
+      <header className="flex items-center justify-between gap-2 pt-1">
+        <h1 className="text-xl font-black text-white shrink-0">동작</h1>
         <div className="inline-flex rounded-xl bg-slate-900 p-0.5 border border-slate-800">
           {(
             [
@@ -102,13 +116,14 @@ export function PostureLabPage() {
                 ? [{ id: 'kettlebell_16kg' as const, label: `${settings.kettlebellWeightKg}kg` }]
                 : [{ id: 'kettlebell_16kg' as const, label: '케틀벨' }]),
               { id: 'bodyweight', label: '맨몸' },
+              { id: 'mobility', label: '스트레칭' },
             ] as const
           ).map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setEquipmentFilter(tab.id)}
-              className={`rounded-lg px-3 py-1 text-xs font-bold transition ${
+              className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
                 equipmentFilter === tab.id
                   ? 'bg-emerald-500 text-slate-950'
                   : 'text-slate-400 hover:text-slate-200'
